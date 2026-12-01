@@ -1,0 +1,1 @@
+# searchmob-compat
