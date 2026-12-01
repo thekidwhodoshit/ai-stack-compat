@@ -25,9 +25,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="$(curl -fsSL https://api.github.com/repos/FlintWave/SearchMob/releases/latest | jq -r '.tag_name // empty')"
+          # Authenticated: an unauthenticated call from a runner IP is rate-limited
+          # often enough to look like an upstream outage.
+          tag="$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/FlintWave/SearchMob/releases/latest \
+            | jq -r '.tag_name // empty')"
           if [ -z "$tag" ]; then
-            echo "::error::could not resolve the latest upstream release tag"
+            # Fall back to the newest tag, which is what a repository with only
+            # draft releases (or none) looks like.
+            tag="$(curl -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              https://api.github.com/repos/FlintWave/SearchMob/tags \
+              | jq -r '.[0].name // empty')"
+          fi
+          if [ -z "$tag" ]; then
+            echo "::error::could not resolve any upstream tag"
             exit 1
           fi
           echo "upstream tag: $tag"
