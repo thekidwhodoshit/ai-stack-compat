@@ -225,7 +225,7 @@ jobs:
             yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
             "$sdkmanager" "platforms;android-37.0"
             chmod +x ./gradlew
-            ./gradlew --no-daemon --stackworkers=2 --stacktrace :app:assembleMoxwRelease
+            ./gradlew --no-daemon --max-workers=2 --stacktrace :app:assembleMoxwRelease
           } > "$RUNNER_TEMP/assemble.log" 2>&1
           status=$?
           tail -n 200 "$RUNNER_TEMP/assemble.log"
