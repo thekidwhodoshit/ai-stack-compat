@@ -7,7 +7,7 @@ that patch is the complete record of the modification.
 | Upstream | Patch | Release tag | Why |
 | --- | --- | --- | --- |
 | [FlintWave/SearchMob](https://github.com/FlintWave/SearchMob) | `scripts/apply-compat.sh` | `v*` | RikkaHub's SearXNG client needs `content`, SearchMob sends `snippet` |
-| [wuyhong715/rikkahub-agent-pure](https://github.com/wuyhong715/rikkahub-agent-pure) | `rikkahub/apply-compat.sh` | `rikkahub/<upstream tag>` | the Codex backend refuses a non-streaming Responses call |
+| [wuyhong715/rikkahub-agent-pure](https://github.com/wuyhong715/rikkahub-agent-pure) | `rikkahub/apply-compat.sh` | `rikkahub/<upstream tag>` | Codex refuses a non-streaming call; three restore faults |
 
 Two projects share one release namespace, so the tag names which upstream it came from.
 SearchMob's tags predate that and stay as they are; its workflow only ever looks for its own
@@ -43,26 +43,46 @@ stops matching, because a silent miss would ship an unpatched APK that fails lat
 
 ## RikkaHub Agent, Moxw line
 
-### Why
+The build is `wuyhong715/rikkahub-agent-pure` at the newest `-moxw` tag, package
+`com.moxw.agent`. Four edits, each asserted by `rikkahub/apply-compat.sh`.
 
-`generateText` is the non-streaming call, and everything one-shot goes through it: the OCR
-transformer, titles, suggestions, translation, memory extraction. `ResponseAPI.generateText`
-puts `"stream": false` in the body, and the Codex backend behind the ChatGPT OAuth provider
-answers `400 {"detail":"Stream must be set to true"}`.
+**1. `generateText` streams.** Every one-shot request goes through it - OCR, titles,
+suggestions, translation, memory extraction. `ResponseAPI.generateText` puts `"stream": false`
+in the body, and the Codex backend answers `400 {"detail":"Stream must be set to true"}`. For
+the `chatgpt.com` host only, the request is issued as a stream and the terminal
+`response.completed` object is handed to `parseResponseOutput`, the parser the JSON path
+already uses. `streamText` and every other host are untouched.
 
-The damage is not the error. `OcrTransformer` catches the failure and returns a string, so an
-image sent to a text-only chat model arrives as `[ERROR, OCR failed: ...]` inside the
+The damage was never the error. `OcrTransformer` catches the failure and returns a string, so
+an image sent to a text-only chat model arrived as `[ERROR, OCR failed: ...]` inside the
 `image_file_ocr` tag - a sentence about a picture the model never saw.
 
-### What the patch does
+**2. A restored database without `missions`.** `ImportedDatabaseReconciler` already creates the
+fork-only tables and already guards every `ALTER` with `tableExists`. What it misses is a file
+from upstream 3.x stamped at a version the fork also uses, where the fork expects `missions` to
+exist and it never did: the reconciler reads it as a fork database, Room runs the 34->35
+auto-migration, and the restore dies with `no such table: missions`. A file at version 32 or
+above without that table is now treated as an import.
 
-For the `chatgpt.com` host only, `generateText` issues the same request with `stream = true`,
-ignores the deltas, and hands the terminal `response.completed` object to
-`parseResponseOutput` - the function the JSON path already uses. One result shape either way.
-No other Responses provider changes behaviour, and `streamText` is untouched.
+**3. A provider type this build cannot decode.** Upstream 3.x serialises its ChatGPT OAuth
+provider as `"type": "chatgpt"`; this fork's sealed `ProviderSetting` has `codex` and none of
+the others. One such entry aborts the whole decode and takes every other provider with it, so
+the migrator now drops entries of an unknown type and logs the count. The tokens are not in
+that file - they live in the credential store - so a dropped entry costs one re-login.
 
-That means the OCR slot can hold a Codex model while the chat model stays text-only, and a
-screenshot sent in a DeepSeek chat is described by the Codex model and returned as text.
+**4. File URIs from another package.** The restore moves uploads into this package's
+`filesDir`, but `settings.json` still names the old one as an absolute
+`file:///data/user/0/<package>/files/...`, so an avatar or wallpaper it points at renders
+blank. The text is repointed before decode. The substitution is a no-op when no such URI is
+present, so it cannot damage a restore taken in this package.
+
+### First run
+
+The workflow runs on a schedule and on `workflow_dispatch`; a push does not trigger it. Add
+`ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`, then run it by hand once. That first run is also the first compile of
+the patched source: a failure in the patch step is a substitution that stopped matching, and
+a failure in the Gradle step is the patch itself.
 
 ### Installing
 
