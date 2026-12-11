@@ -1,5 +1,9 @@
 name: searchmob
 
+# Every step that matters tees its output to $RUNNER_TEMP, and the last step copies those
+# into logs/latest.md on the `logs-searchmob` branch - a sink with no history in common
+# with main, rewritten whole on every run.
+
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -24,35 +28,37 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          # Authenticated: an unauthenticated call from a runner IP is rate-limited
-          # often enough to look like an upstream outage.
-          tag="$(curl -fsSL \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/FlintWave/SearchMob/releases/latest \
-            | jq -r '.tag_name // empty')"
-          if [ -z "$tag" ]; then
-            # Fall back to the newest tag, which is what a repository with only
-            # draft releases (or none) looks like.
+          set -o pipefail
+          {
+            # Authenticated: an unauthenticated call from a runner IP is rate-limited
+            # often enough to look like an upstream outage.
             tag="$(curl -fsSL \
               -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
-              https://api.github.com/repos/FlintWave/SearchMob/tags \
-              | jq -r '.[0].name // empty')"
-          fi
-          if [ -z "$tag" ]; then
-            echo "::error::could not resolve any upstream tag"
-            exit 1
-          fi
-          echo "upstream tag: $tag"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "already published here; nothing to do"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+              https://api.github.com/repos/FlintWave/SearchMob/releases/latest \
+              | jq -r '.tag_name // empty')"
+            if [ -z "$tag" ]; then
+              # Fall back to the newest tag, which is what a repository with only
+              # draft releases (or none) looks like.
+              tag="$(curl -fsSL \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                https://api.github.com/repos/FlintWave/SearchMob/tags \
+                | jq -r '.[0].name // empty')"
+            fi
+            if [ -z "$tag" ]; then
+              echo "::error::could not resolve any upstream tag"
+              exit 1
+            fi
+            echo "upstream tag: $tag"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "already published here; nothing to do"
+            else
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+            fi
+          } 2>&1 | tee "$RUNNER_TEMP/resolve.log"
 
       - name: Check out this repo
         if: steps.tag.outputs.skip != 'true'
@@ -68,7 +74,9 @@ jobs:
 
       - name: Apply the compatibility patch
         if: steps.tag.outputs.skip != 'true'
-        run: bash searchmob/apply-compat.sh upstream
+        run: |
+          set -o pipefail
+          bash searchmob/apply-compat.sh upstream 2>&1 | tee "$RUNNER_TEMP/patch.log"
 
       - name: Set up JDK 17
         if: steps.tag.outputs.skip != 'true'
@@ -86,27 +94,31 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
-          set -euo pipefail
-          # Same refusal as the rikkahub build: a throwaway key means the next release
-          # cannot install over this one, and the user finds that out at install time.
-          if [ -z "${KEYSTORE_B64:-}" ]; then
-            echo "::error::SIGNING_KEYSTORE_B64 is unset; refusing to build an uninstallable APK"
-            exit 1
-          fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-          echo "signing keystore restored"
+          set -o pipefail
+          {
+            # Same refusal as the rikkahub build: a throwaway key means the next release
+            # cannot install over this one, and the user finds that out at install time.
+            if [ -z "${KEYSTORE_B64:-}" ]; then
+              echo "::error::SIGNING_KEYSTORE_B64 is unset; refusing to build an uninstallable APK"
+              exit 1
+            fi
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            echo "signing keystore restored"
+          } 2>&1 | tee "$RUNNER_TEMP/signing.log"
 
       - name: Install platform 37 and assemble
         if: steps.tag.outputs.skip != 'true'
         working-directory: upstream
         run: |
-          set -euo pipefail
-          sdkmanager="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$sdkmanager" "platforms;android-37.0"
-          chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
+          set -o pipefail
+          {
+            sdkmanager="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+            "$sdkmanager" "platforms;android-37.0"
+            chmod +x ./gradlew
+            ./gradlew --no-daemon assembleDebug
+          } 2>&1 | tee "$RUNNER_TEMP/assemble.log"
 
       - name: Publish the release
         if: steps.tag.outputs.skip != 'true'
@@ -115,14 +127,65 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
+          set -o pipefail
+          {
+            apk="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n1)"
+            [ -n "$apk" ] || { echo "::error::no APK produced"; exit 1; }
+            version="${TAG#v}"
+            mkdir -p ../dist
+            cp "$apk" "../dist/searchmob-${version}-content.apk"
+            ( cd ../dist && sha256sum -- *.apk > SHA256SUMS )
+            gh release create "$TAG" "../dist/searchmob-${version}-content.apk" ../dist/SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "SearchMob $TAG with the SearXNG content field" \
+              --notes "Built from FlintWave/SearchMob at $TAG with searchmob/apply-compat.sh applied: SearchResult gains a content field mirroring snippet, and the server's JSON writer sets encodeDefaults = true, so RikkaHub's SearXNG provider parses the response. Debug build, signed with this repo's debug keystore."
+          } 2>&1 | tee "$RUNNER_TEMP/publish.log"
+
+      - name: Publish the log
+        if: always()
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
           set -euo pipefail
-          apk="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n1)"
-          [ -n "$apk" ] || { echo "::error::no APK produced"; exit 1; }
-          version="${TAG#v}"
-          mkdir -p ../dist
-          cp "$apk" "../dist/searchmob-${version}-content.apk"
-          ( cd ../dist && sha256sum -- *.apk > SHA256SUMS )
-          gh release create "$TAG" "../dist/searchmob-${version}-content.apk" ../dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "SearchMob $TAG with the SearXNG content field" \
-            --notes "Built from FlintWave/SearchMob at $TAG with searchmob/apply-compat.sh applied: SearchResult gains a content field mirroring snippet, and the server's JSON writer sets encodeDefaults = true, so RikkaHub's SearXNG provider parses the response. Debug build, signed with this repo's debug keystore."
+          {
+            echo "# searchmob"
+            echo
+            echo "- run: $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT"
+            echo "- at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- upstream tag: ${TAG:-not resolved}"
+            echo "- result: ${{ job.status }}"
+            echo
+            for name in resolve patch signing assemble publish; do
+              echo "## $name"
+              echo
+              echo '```'
+              if [ -s "$RUNNER_TEMP/$name.log" ]; then
+                tail -n 400 "$RUNNER_TEMP/$name.log"
+              else
+                echo "(no output: the step did not run)"
+              fi
+              echo '```'
+              echo
+            done
+          } > "$RUNNER_TEMP/latest.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan "logs-searchmob"
+          git rm -rf . --quiet
+          mkdir -p logs
+          cp "$RUNNER_TEMP/latest.md" logs/latest.md
+          cat > logs/README.md <<'NOTE'
+          # searchmob logs
+
+          `latest.md` is the output of the last `searchmob` run, one section per step.
+
+          This branch is a sink, not a change. It has no history in common with `main` and is
+          never merged into it. `.github/workflows/searchmob.yml` rewrites it on every run:
+          one commit, no history, nothing committed by hand.
+          NOTE
+          git add logs
+          git commit --quiet -m "logs: run $GITHUB_RUN_ID"
+          git push --force origin HEAD:logs-searchmob
