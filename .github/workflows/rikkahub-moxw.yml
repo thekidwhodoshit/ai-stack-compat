@@ -189,8 +189,10 @@ jobs:
           cat "$RUNNER_TEMP/signing.log"
           exit $status
 
-      # Redirected, not piped: Gradle leaves Kotlin and native children holding the write
-      # end of a pipe, so `| tee` never sees EOF and the step hangs after the build is done.
+      # `--max-workers=2` is the experiment: two ABI native builds plus KSP, Kotlin and R8
+      # all run inside one 16 GB runner, and both runs that died did so at the same point
+      # with SIGTERM. Halving concurrency is the smallest change that lowers peak memory
+      # without touching the heap or the APK. Nothing else here is tuned on purpose.
       - name: Install platform 37 and assemble
         if: steps.tag.outputs.skip != 'true'
         timeout-minutes: 60
@@ -201,7 +203,7 @@ jobs:
             yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
             "$sdkmanager" "platforms;android-37.0"
             chmod +x ./gradlew
-            ./gradlew --no-daemon :app:assembleMoxwRelease
+            ./gradlew --no-daemon --max-workers=2 --stacktrace :app:assembleMoxwRelease
           } > "$RUNNER_TEMP/assemble.log" 2>&1
           status=$?
           tail -n 200 "$RUNNER_TEMP/assemble.log"
