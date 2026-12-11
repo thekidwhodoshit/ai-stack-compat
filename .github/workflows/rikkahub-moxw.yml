@@ -1,7 +1,13 @@
 name: rikkahub-moxw
 
-# Builds the Moxw Agent APK with four patches applied by rikkahub/apply-compat.sh.
+# Builds the Moxw Agent APK with the patches applied by rikkahub/apply-compat.sh.
 # Everything else is wuyhong715/rikkahub-agent-pure at the tag, unmodified.
+#
+# The release tag carries a short hash of the patch script and its fragment:
+# `rikkahub/<upstream tag>-p<8 hex>`. That is what makes the skip honest. Keyed on the
+# upstream tag alone, a fixed patch would be skipped forever; keyed on nothing, the daily
+# cron would rebuild an identical APK every day. Editing the patch changes the hash, so the
+# next run publishes a new release instead of being told there is nothing to do.
 #
 # The assemble step runs a heartbeat in the background that prints memory and process
 # counts to the job log every 30 seconds. Gradle's own output is redirected to a file,
@@ -36,6 +42,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out this repo
+        uses: actions/checkout@v7
+
       - name: Resolve the newest moxw tag
         id: tag
         env:
@@ -53,10 +62,16 @@ jobs:
               echo "::error::no -moxw tag found upstream"
               exit 1
             fi
-            release="rikkahub/$tag"
+            # The patch's own identity, so a fixed patch is not mistaken for "already done".
+            # Both files are in this checkout, which is why it is taken before the build.
+            patch_id="$(cat rikkahub/apply-compat.sh rikkahub/patches/generate-text-over-stream.kt \
+              | sha256sum | cut -c1-8)"
+            release="rikkahub/$tag-p$patch_id"
             echo "upstream tag: $tag"
+            echo "patch id:    p$patch_id"
             echo "release tag: $release"
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "patch=$patch_id" >> "$GITHUB_OUTPUT"
             echo "release=$release" >> "$GITHUB_OUTPUT"
             if gh release view "$release" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -66,10 +81,6 @@ jobs:
             fi
           } > "$RUNNER_TEMP/resolve.log" 2>&1
           cat "$RUNNER_TEMP/resolve.log"
-
-      - name: Check out this repo
-        if: steps.tag.outputs.skip != 'true'
-        uses: actions/checkout@v7
 
       - name: Check out upstream at the tag
         if: steps.tag.outputs.skip != 'true'
@@ -191,8 +202,7 @@ jobs:
 
       # The heartbeat prints to the step's stdout, which GitHub streams as it is written,
       # so the last line survives a SIGTERM. Gradle is redirected to a file for the reason
-      # at the top of this workflow. `--max-workers=2` is still the one build change under
-      # test; nothing else here is tuned on purpose.
+      # at the top of this workflow.
       - name: Install platform 37 and assemble
         if: steps.tag.outputs.skip != 'true'
         timeout-minutes: 60
@@ -205,7 +215,7 @@ jobs:
               sleep 30
               avail=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
               swap=$(awk '/SwapTotal/ {t=$2} /SwapFree/ {f=$2} END {print int((t-f)/1024)}' /proc/meminfo)
-              echo "$(date -u +%H:%M:%S) mem-available=${avail}MB swap-used=${swap}MB java=$(pgrep -fc java || true) clang=$(pgrep -fc clang || true) ccache=$(ccache -s 2>/dev/null | awk '/cache hit/ {print $4}' | head -1)"
+              echo "$(date -u +%H:%M:%S) mem-available=${avail}MB swap-used=${swap}MB java=$(pgrep -fc java || true) clang=$(pgrep -fc clang || true)"
             done
           ) &
           heartbeat=$!
@@ -215,7 +225,7 @@ jobs:
             yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
             "$sdkmanager" "platforms;android-37.0"
             chmod +x ./gradlew
-            ./gradlew --no-daemon --max-workers=2 --stacktrace :app:assembleMoxwRelease
+            ./gradlew --no-daemon --stackworkers=2 --stacktrace :app:assembleMoxwRelease
           } > "$RUNNER_TEMP/assemble.log" 2>&1
           status=$?
           tail -n 200 "$RUNNER_TEMP/assemble.log"
@@ -233,6 +243,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
+          PATCH: ${{ steps.tag.outputs.patch }}
           RELEASE: ${{ steps.tag.outputs.release }}
         run: |
           {
@@ -243,12 +254,12 @@ jobs:
             [ -n "$apk" ] || { echo "::error::no APK produced"; exit 1; }
             version="${TAG#v}"
             mkdir -p ../dist
-            cp "$apk" "../dist/rikkahub-${version}.apk"
+            cp "$apk" "../dist/rikkahub-${version}-p${PATCH}.apk"
             ( cd ../dist && sha256sum -- *.apk > SHA256SUMS )
-            gh release create "$RELEASE" "../dist/rikkahub-${version}.apk" ../dist/SHA256SUMS \
+            gh release create "$RELEASE" "../dist/rikkahub-${version}-p${PATCH}.apk" ../dist/SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" \
-              --title "RikkaHub Agent (Moxw) $TAG" \
-              --notes "Built from wuyhong715/rikkahub-agent-pure at $TAG with rikkahub/apply-compat.sh applied: generateText streams on the chatgpt.com host, a restored database without the fork's missions table is treated as an import, provider types this build cannot decode are dropped, and file:// URIs are repointed at this package. Signed with this repository's key; uninstall the upstream app once before the first install."
+              --title "RikkaHub Agent (Moxw) $TAG, patch p$PATCH" \
+              --notes "Built from wuyhong715/rikkahub-agent-pure at $TAG with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of its sha256): generateText streams on the chatgpt.com host, a restored database without the fork's missions table is treated as an import, a missing MemoryEntity is created before the indices that name it, provider types this build cannot decode are dropped, and file:// URIs are repointed at this package. Signed with this repository's key; uninstall the upstream app once before the first install. A new patch id means the next run builds again; the same one means it skips."
           } > "$RUNNER_TEMP/publish.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/publish.log"
