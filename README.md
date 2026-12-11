@@ -1,18 +1,30 @@
 # ai-stack-compat
 
 Patched builds of the apps in this stack, published as releases. Nothing runs here but
-GitHub Actions; there is no code of its own. Each directory holds one upstream's patch, and
-that patch is the complete record of the modification.
+GitHub Actions; there is no code of its own. One directory per upstream, holding that
+upstream's patch, and that patch is the complete record of the modification.
 
-| Upstream | Patch | Release tag | Why |
+| Upstream | Directory | Release tag | Why |
 | --- | --- | --- | --- |
-| [FlintWave/SearchMob](https://github.com/FlintWave/SearchMob) | `scripts/apply-compat.sh` | `v*` | RikkaHub's SearXNG client needs `content`, SearchMob sends `snippet` |
-| [wuyhong715/rikkahub-agent-pure](https://github.com/wuyhong715/rikkahub-agent-pure) | `rikkahub/apply-compat.sh` | `rikkahub/<upstream tag>` | Codex refuses a non-streaming call; three restore faults |
+| [FlintWave/SearchMob](https://github.com/FlintWave/SearchMob) | `searchmob/` | `v*` | RikkaHub's SearXNG client needs `content`, SearchMob sends `snippet` |
+| [wuyhong715/rikkahub-agent-pure](https://github.com/wuyhong715/rikkahub-agent-pure) | `rikkahub/` | `rikkahub/<upstream tag>` | Codex refuses a non-streaming call; three restore faults |
 
 Two projects share one release namespace, so the tag names which upstream it came from.
 SearchMob's tags predate that and stay as they are; its workflow only ever looks for its own
 tag shape. Each workflow has its own concurrency group so the two daily crons do not queue
 behind each other.
+
+```
+.github/workflows/
+  searchmob.yml        patched SearchMob APK, daily
+  rikkahub-moxw.yml    patched Moxw Agent APK, daily
+  seed-keystore.yml    one-off: generates the shared signing key
+searchmob/
+  apply-compat.sh
+rikkahub/
+  apply-compat.sh
+  patches/generate-text-over-stream.kt
+```
 
 ---
 
@@ -25,15 +37,15 @@ RikkaHub's SearXNG provider requests `<base>/search?q=<q>&format=json` and parse
 | Gap | Fix |
 | --- | --- |
 | path | none - point RikkaHub's URL at `http://127.0.0.1:8787/api` |
-| `content` vs `snippet` | the patch in `scripts/apply-compat.sh` |
+| `content` vs `snippet` | the patch in `searchmob/apply-compat.sh` |
 
 The patch belongs in the APK and not in RikkaHub: rebuilding RikkaHub produces an APK with a
 different signature, which Android refuses to install over the official app.
 
-`build.yml` runs daily, resolves the newest upstream release tag, and exits immediately if
-this repo already has a release for that tag. Otherwise it checks out `FlintWave/SearchMob`
-at the tag, applies the patch, builds `assembleDebug`, and publishes the APK plus
-`SHA256SUMS` as a release tagged the same way.
+`searchmob.yml` runs daily, resolves the newest upstream release tag, and exits immediately
+if this repo already has a release for that tag. Otherwise it checks out
+`FlintWave/SearchMob` at the tag, applies the patch, builds `assembleDebug`, and publishes
+the APK plus `SHA256SUMS` as a release tagged the same way.
 
 The patch is asserted, not assumed. `apply-compat.sh` exits non-zero if either substitution
 stops matching, because a silent miss would ship an unpatched APK that fails later with
@@ -79,10 +91,9 @@ present, so it cannot damage a restore taken in this package.
 ### First run
 
 The workflow runs on a schedule and on `workflow_dispatch`; a push does not trigger it. Add
-`ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
-`ANDROID_KEY_PASSWORD`, then run it by hand once. That first run is also the first compile of
-the patched source: a failure in the patch step is a substitution that stopped matching, and
-a failure in the Gradle step is the patch itself.
+the secrets below, then run it by hand once. That first run is also the first compile of the
+patched source: a failure in the patch step is a substitution that stopped matching, and a
+failure in the Gradle step is the patch itself.
 
 ### Installing
 
@@ -98,13 +109,22 @@ patch needs rewriting against the new tag, not that the build is broken.
 
 ---
 
-## Installing anything from here
+## Keys
 
-This is a private repository, so the browser must be signed in to fetch a release.
+One key signs both apps. A certificate identifies a signer, not a package: Android only
+compares an update's signature against the copy already installed, so the same key can sign
+any number of different applications. Letting one leak compromises both update chains and
+nothing else.
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_B64` | `seed-keystore` output, base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | `android` |
+| `ANDROID_KEY_ALIAS` | `androiddebugkey` |
+| `ANDROID_KEY_PASSWORD` | `android` |
+| `DEBUG_KEYSTORE_B64` | the same base64, for SearchMob |
 
 A later release installs over the previous one only if both were signed with the same key.
-SearchMob uses `DEBUG_KEYSTORE_B64`; RikkaHub uses the `ANDROID_KEYSTORE_*` secrets. Run the
-`seed-keystore` workflow once to generate a key and paste the printed base64 into the secret.
 
 ## Licence
 
