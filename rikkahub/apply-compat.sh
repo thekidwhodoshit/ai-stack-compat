@@ -193,8 +193,8 @@ new_fn = """    /**
      * cannot damage a restore taken in this package.
      */
     private fun remapFileUris(settingsJson: String, filesDir: String): String {
-        val pattern = Regex(\"\"\"file:///data/(?:user/0|data)/[^/\"\\s]+/files/\"\"\")
-        return settingsJson.replace(pattern, \"file://\${filesDir.trimEnd('/')}/\")
+        val pattern = Regex(\"\"\"file:///data/(?:user/0|data)/[^/\"\\\\s]+/files/\"\"\")
+        return settingsJson.replace(pattern, \"file://\" + filesDir.trimEnd('/') + \"/\")
     }
 
     private fun addFile(zip: ZipOutputStream, file: File, name: String) {"""
@@ -210,6 +210,7 @@ print("remapped", path)
 PY
 
 grep -q 'remapFileUris' "$backup" || fail "file URI remap NOT applied"
+grep -q 'file://\" + filesDir' "$backup" || fail "file URI remap builds a literal, not a path"
 
 echo "patches applied:"
 git -C "$root" --no-pager diff --stat
