@@ -21,6 +21,14 @@ jobs:
   build:
     name: Patch, assemble, release
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # NDK >= r23 routes the C/C++ toolchain through ccache when it is on PATH and
+    # these are set. llama.cpp is the longest pole by far - thousands of translation
+    # units, twice, for arm64-v8a and x86_64 - and it is not cacheable through
+    # Gradle, so this is the only thing that makes a repeat build cheap.
+    env:
+      ANDROID_USE_CCACHE: '1'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
     permissions:
       contents: write
     steps:
@@ -81,6 +89,36 @@ jobs:
         if: steps.tag.outputs.skip != 'true'
         uses: gradle/actions/setup-gradle@v6
 
+      # ubuntu-latest does not ship ccache, so ANDROID_USE_CCACHE alone does nothing.
+      - name: Install ccache
+        if: steps.tag.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq ccache > /dev/null 2>&1 || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ccache
+          }
+          ccache --version | head -1
+
+      - name: Cache ccache
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ steps.tag.outputs.tag }}-${{ hashFiles('upstream/llama-cpp/native/llama.cpp/**', 'upstream/llama-cpp/src/main/cpp/**', 'upstream/workspace/src/main/cpp/**') }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ steps.tag.outputs.tag }}-
+            ccache-${{ runner.os }}-
+
+      - name: Cache web-ui node_modules
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: upstream/web-ui/node_modules
+          key: webui-${{ runner.os }}-${{ hashFiles('upstream/web-ui/pnpm-lock.yaml') }}
+          restore-keys: |
+            webui-${{ runner.os }}-
+
       # The :web-ui bundle is built by bun and pnpm, not by Gradle. Upstream declares
       # no packageManager, so the pnpm version has to be given here.
       - name: Set up bun
@@ -93,20 +131,35 @@ jobs:
         with:
           version: 10
 
+      # web-ui/bun.lock is not committed upstream (only pnpm-lock.yaml is), while
+      # web/build.gradle.kts:installWebUiDeps runs `bun install --frozen-lockfile`.
+      # Without this the Gradle step fails after the native build has already run.
+      - name: Bootstrap the web-ui lockfile
+        if: steps.tag.outputs.skip != 'true'
+        working-directory: upstream/web-ui
+        run: |
+          set -euo pipefail
+          if [ -f bun.lock ]; then
+            echo "bun.lock present"
+          else
+            echo "bun.lock missing -> generating from the pnpm pins"
+            bun install
+          fi
+
       - name: Restore the signing key
         if: steps.tag.outputs.skip != 'true'
         working-directory: upstream
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           # No throwaway key: an APK signed with a different key cannot install over the
           # previous build, which turns every release into a wipe and a restore.
           if [ -z "${KEYSTORE_B64:-}" ]; then
-            echo "::error::ANDROID_KEYSTORE_B64 is unset; refusing to build an uninstallable APK"
+            echo "::error::SIGNING_KEYSTORE_B64 is unset; refusing to build an uninstallable APK"
             exit 1
           fi
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
@@ -127,6 +180,10 @@ jobs:
           "$sdkmanager" "platforms;android-37.0"
           chmod +x ./gradlew
           ./gradlew --no-daemon :app:assembleMoxwRelease
+
+      - name: Show ccache stats
+        if: always() && steps.tag.outputs.skip != 'true'
+        run: ccache -s -v || true
 
       - name: Publish the release
         if: steps.tag.outputs.skip != 'true'

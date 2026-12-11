@@ -84,16 +84,18 @@ jobs:
       - name: Restore the signing keystore
         if: steps.tag.outputs.skip != 'true'
         env:
-          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.android"
-          if [ -n "${KEYSTORE_B64:-}" ]; then
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-            echo "signing keystore restored"
-          else
-            echo "::warning::DEBUG_KEYSTORE_B64 is unset - this APK gets a throwaway key and will not install over the last build"
+          # Same refusal as the rikkahub build: a throwaway key means the next release
+          # cannot install over this one, and the user finds that out at install time.
+          if [ -z "${KEYSTORE_B64:-}" ]; then
+            echo "::error::SIGNING_KEYSTORE_B64 is unset; refusing to build an uninstallable APK"
+            exit 1
           fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          echo "signing keystore restored"
 
       - name: Install platform 37 and assemble
         if: steps.tag.outputs.skip != 'true'
