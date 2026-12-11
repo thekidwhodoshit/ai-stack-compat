@@ -3,11 +3,9 @@ name: rikkahub-moxw
 # Builds the Moxw Agent APK with four patches applied by rikkahub/apply-compat.sh.
 # Everything else is wuyhong715/rikkahub-agent-pure at the tag, unmodified.
 #
-# Every step that matters tees its output to $RUNNER_TEMP, and the last step copies those
-# into logs/latest.md on the `logs-rikkahub` branch. That branch is a sink: no history in
-# common with main, never merged, rewritten whole on every run, so there is no pull request
-# to leave open and nothing to prune. A failed run is read from there instead of a phone
-# browser scrolling a live job.
+# Every step that matters tees its output to $RUNNER_TEMP, and the last step writes
+# logs/rikkahub.md on the `logs` branch. One branch, one file per workflow: both writers
+# commit rather than force-push, so a run cannot delete the other project's report.
 
 on:
   schedule:
@@ -17,8 +15,6 @@ on:
 permissions:
   contents: read
 
-# Distinct from the searchmob group: both crons fire daily and must not queue
-# behind each other.
 concurrency:
   group: rikkahub-moxw
   cancel-in-progress: false
@@ -236,7 +232,6 @@ jobs:
       # than looking like a clean pass.
       - name: Publish the log
         if: always()
-        working-directory: ${{ github.workspace }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -266,22 +261,38 @@ jobs:
             done
           } > "$RUNNER_TEMP/latest.md"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan "logs-rikkahub"
-          git rm -rf . --quiet
-          mkdir -p logs
-          cp "$RUNNER_TEMP/latest.md" logs/latest.md
-          cat > logs/README.md <<'NOTE'
-          # rikkahub-moxw logs
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # A throwaway clone keeps the branch's other file, and keeps this step away from
+          # the workspace, which still holds the untracked upstream checkout.
+          for attempt in 1 2 3; do
+            dir="$(mktemp -d)"
+            if git ls-remote --exit-code --heads "$remote" logs >/dev/null 2>&1; then
+              git clone --quiet --depth 1 --branch logs "$remote" "$dir"
+            else
+              git init --quiet "$dir"
+              git -C "$dir" checkout --quiet --orphan logs
+              git -C "$dir" rm -rf . --quiet || true
+            fi
+            mkdir -p "$dir/logs"
+            cp "$RUNNER_TEMP/latest.md" "$dir/logs/rikkahub.md"
+            cat > "$dir/logs/README.md" <<'NOTE'
+          # Build logs
 
-          `latest.md` is the output of the last `rikkahub-moxw` run, one section per step.
+          One file per workflow: `rikkahub.md` and `searchmob.md`. Each is rewritten by its own
+          run, so a build is read here instead of in a phone browser scrolling a live job.
 
-          This branch is a sink, not a change. It has no history in common with `main` and is
-          never merged into it, so there is no pull request to leave open and nothing to go
-          stale. `.github/workflows/rikkahub-moxw.yml` rewrites it on every run: one commit,
-          no history, nothing committed by hand.
+          Each step is truncated to its last 400 lines - the error is in the tail, and the full
+          log stays in the run. This branch is a sink: no history in common with `main`, never
+          merged, nothing committed by hand.
           NOTE
-          git add logs
-          git commit --quiet -m "logs: run $GITHUB_RUN_ID"
-          git push --force origin HEAD:logs-rikkahub
+            git -C "$dir" config user.name "github-actions[bot]"
+            git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$dir" add logs
+            git -C "$dir" commit --quiet -m "logs: rikkahub run $GITHUB_RUN_ID" --allow-empty
+            if git -C "$dir" push --quiet origin HEAD:logs; then
+              echo "log published"
+              break
+            fi
+            echo "push rejected on attempt $attempt; retrying"
+            sleep 10
+          done
