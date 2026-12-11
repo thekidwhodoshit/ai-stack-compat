@@ -1,8 +1,9 @@
 name: searchmob
 
-# Every step that matters tees its output to $RUNNER_TEMP, and the last step writes
-# logs/searchmob.md on the `logs` branch. One branch, one file per workflow: both writers
-# commit rather than force-push, so a run cannot delete the other project's report.
+# Each step writes its output to a file in $RUNNER_TEMP, and the last step writes
+# logs/searchmob.md on the `logs` branch. Output is redirected, never piped into tee: a
+# Gradle run leaves Kotlin daemons holding the write end of the pipe, so tee never sees
+# EOF and the step hangs after the build has finished.
 
 on:
   schedule:
@@ -28,7 +29,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
           {
             # Authenticated: an unauthenticated call from a runner IP is rate-limited
             # often enough to look like an upstream outage.
@@ -58,7 +58,8 @@ jobs:
             else
               echo "skip=false" >> "$GITHUB_OUTPUT"
             fi
-          } 2>&1 | tee "$RUNNER_TEMP/resolve.log"
+          } > "$RUNNER_TEMP/resolve.log" 2>&1
+          cat "$RUNNER_TEMP/resolve.log"
 
       - name: Check out this repo
         if: steps.tag.outputs.skip != 'true'
@@ -75,8 +76,10 @@ jobs:
       - name: Apply the compatibility patch
         if: steps.tag.outputs.skip != 'true'
         run: |
-          set -o pipefail
-          bash searchmob/apply-compat.sh upstream 2>&1 | tee "$RUNNER_TEMP/patch.log"
+          bash searchmob/apply-compat.sh upstream > "$RUNNER_TEMP/patch.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/patch.log"
+          exit $status
 
       - name: Set up JDK 17
         if: steps.tag.outputs.skip != 'true'
@@ -94,7 +97,6 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
         run: |
-          set -o pipefail
           {
             # Same refusal as the rikkahub build: a throwaway key means the next release
             # cannot install over this one, and the user finds that out at install time.
@@ -105,20 +107,27 @@ jobs:
             mkdir -p "$HOME/.android"
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
             echo "signing keystore restored"
-          } 2>&1 | tee "$RUNNER_TEMP/signing.log"
+          } > "$RUNNER_TEMP/signing.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/signing.log"
+          exit $status
 
+      # Redirected, not piped - see the note at the top of the file.
       - name: Install platform 37 and assemble
         if: steps.tag.outputs.skip != 'true'
+        timeout-minutes: 45
         working-directory: upstream
         run: |
-          set -o pipefail
           {
             sdkmanager="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
             yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
             "$sdkmanager" "platforms;android-37.0"
             chmod +x ./gradlew
             ./gradlew --no-daemon assembleDebug
-          } 2>&1 | tee "$RUNNER_TEMP/assemble.log"
+          } > "$RUNNER_TEMP/assemble.log" 2>&1
+          status=$?
+          tail -n 200 "$RUNNER_TEMP/assemble.log"
+          exit $status
 
       - name: Publish the release
         if: steps.tag.outputs.skip != 'true'
@@ -127,7 +136,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          set -o pipefail
           {
             apk="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n1)"
             [ -n "$apk" ] || { echo "::error::no APK produced"; exit 1; }
@@ -139,7 +147,10 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --title "SearchMob $TAG with the SearXNG content field" \
               --notes "Built from FlintWave/SearchMob at $TAG with searchmob/apply-compat.sh applied: SearchResult gains a content field mirroring snippet, and the server's JSON writer sets encodeDefaults = true, so RikkaHub's SearXNG provider parses the response. Debug build, signed with this repo's debug keystore."
-          } 2>&1 | tee "$RUNNER_TEMP/publish.log"
+          } > "$RUNNER_TEMP/publish.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/publish.log"
+          exit $status
 
       - name: Publish the log
         if: always()
