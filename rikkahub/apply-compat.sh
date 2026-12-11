@@ -1,30 +1,38 @@
 #!/usr/bin/env bash
-# Applies the streaming generateText patch to a rikkahub-agent-pure checkout.
+# Applies the RikkaHub patches to a rikkahub-agent-pure checkout.
 #
-# The Codex backend refuses a non-streaming Responses call with 400 "Stream must be
-# set to true", and every one-shot request in the app - OCR, titles, suggestions,
-# translation, memory extraction - goes through generateText. The patch issues that
-# call as a stream and hands the terminal response.completed object to the parser
-# the JSON path already uses.
+# 1. Codex streaming. The Codex backend refuses a non-streaming Responses call with 400
+#    "Stream must be set to true", and every one-shot request in the app - OCR, titles,
+#    suggestions, translation, memory extraction - goes through generateText. The patch
+#    issues that call as a stream and hands the terminal response.completed object to the
+#    parser the JSON path already uses.
+#
+# 2. Imported-database guard. A database from upstream 3.x can be stamped at a version
+#    the fork also uses while having none of the fork's tables, so Room's 34->35
+#    auto-migration runs ALTER TABLE `missions` on a table that was never there and the
+#    restore dies with "no such table: missions". The Reconciler already knows how to
+#    treat such a file as an import; it just never asked whether `missions` exists.
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
-# unpatched APK that fails at OCR time as "[ERROR, OCR failed: ...]" written into the
-# prompt, which reads like a model fault rather than a patch that did not apply.
+# unpatched APK that fails at run time - at OCR, or at restore - which reads like an
+# upstream bug rather than a patch that did not apply.
 #
 # Usage: apply-compat.sh [path-to-checkout]
 set -euo pipefail
 
 root="${1:-.}"
 here="$(cd "$(dirname "$0")" && pwd)"
-target="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt"
+io="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt"
+reconciler="$root/app/src/main/java/me/rerere/rikkahub/data/db/ImportedDatabaseReconciler.kt"
 fragment="$here/patches/generate-text-over-stream.kt"
 
 fail() { echo "::error::$*"; exit 1; }
 
-[ -f "$target" ] || fail "missing $target"
+[ -f "$io" ] || fail "missing $io"
+[ -f "$reconciler" ] || fail "missing $reconciler"
 [ -f "$fragment" ] || fail "missing $fragment"
 
-python3 - "$target" "$fragment" <<'PY'
+python3 - "$io" "$fragment" <<'PY'
 import pathlib
 import sys
 
@@ -70,10 +78,40 @@ target.write_text(src)
 print("spliced", target)
 PY
 
-grep -q 'private suspend fun generateTextOverStream' "$target" || fail "helper NOT added"
-grep -q 'requiresStreaming = true' "$target" || fail "capability NOT set for chatgpt.com"
-grep -q 'import kotlinx.coroutines.CompletableDeferred' "$target" || fail "import NOT added"
-grep -q 'stream = false,' "$target" || fail "the JSON path was lost from generateText"
+grep -q 'private suspend fun generateTextOverStream' "$io" || fail "helper NOT added"
+grep -q 'requiresStreaming = true' "$io" || fail "capability NOT set for chatgpt.com"
+grep -q 'import kotlinx.coroutines.CompletableDeferred' "$io" || fail "import NOT added"
+grep -q 'stream = false,' "$io" || fail "the JSON path was lost from generateText"
 
-echo "patch applied:"
+python3 - "$reconciler" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+old = """                val alreadyCurrent = MODERN_COLUMN_SENTINELS.all {
+                    hasColumn(db, "ConversationEntity", it)
+                }"""
+new = """                // A database from upstream 3.x can carry a version number the fork also
+                // uses and still have none of the fork's tables: v32 introduced `missions`,
+                // so a file at or above that version without the table is not a fork
+                // database whatever its stamp says. Treat it as an import - create the
+                // fork tables and skip the chain - instead of letting Room's 34->35
+                // auto-migration ALTER a table that was never there.
+                val missingForkTables = version >= 32 && !tableExists(db, "missions")
+                val alreadyCurrent = missingForkTables || MODERN_COLUMN_SENTINELS.all {
+                    hasColumn(db, "ConversationEntity", it)
+                }"""
+
+if src.count(old) != 1:
+    sys.exit("error: alreadyCurrent block not matched exactly once")
+
+path.write_text(src.replace(old, new, 1))
+print("guarded", path)
+PY
+
+grep -q 'missingForkTables' "$reconciler" || fail "missions guard NOT applied"
+
+echo "patches applied:"
 git -C "$root" --no-pager diff --stat
