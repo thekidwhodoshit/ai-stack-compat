@@ -3,11 +3,11 @@ name: rikkahub-moxw
 # Builds the Moxw Agent APK with four patches applied by rikkahub/apply-compat.sh.
 # Everything else is wuyhong715/rikkahub-agent-pure at the tag, unmodified.
 #
-# Each step writes its output to a file in $RUNNER_TEMP, and the last step writes
-# logs/rikkahub.md on the `logs` branch. Output is redirected, never piped into tee: a
-# Gradle run leaves Kotlin and native child processes holding the write end of the pipe,
-# so tee never sees EOF and the step hangs after the build has already finished. That is
-# what froze run #2.
+# The assemble step runs a heartbeat in the background that prints memory and process
+# counts to the job log every 30 seconds. Gradle's own output is redirected to a file,
+# because a pipe into tee is held open by Kotlin and native children and the step hangs
+# after the build has finished. A run that is terminated keeps the step log, so the last
+# heartbeat before SIGTERM is the only evidence such a run produces.
 
 on:
   schedule:
@@ -189,15 +189,27 @@ jobs:
           cat "$RUNNER_TEMP/signing.log"
           exit $status
 
-      # `--max-workers=2` is the experiment: two ABI native builds plus KSP, Kotlin and R8
-      # all run inside one 16 GB runner, and both runs that died did so at the same point
-      # with SIGTERM. Halving concurrency is the smallest change that lowers peak memory
-      # without touching the heap or the APK. Nothing else here is tuned on purpose.
+      # The heartbeat prints to the step's stdout, which GitHub streams as it is written,
+      # so the last line survives a SIGTERM. Gradle is redirected to a file for the reason
+      # at the top of this workflow. `--max-workers=2` is still the one build change under
+      # test; nothing else here is tuned on purpose.
       - name: Install platform 37 and assemble
         if: steps.tag.outputs.skip != 'true'
         timeout-minutes: 60
         working-directory: upstream
         run: |
+          total_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+          echo "runner: $(nproc) cpus, ${total_mb} MB total"
+          (
+            while true; do
+              sleep 30
+              avail=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+              swap=$(awk '/SwapTotal/ {t=$2} /SwapFree/ {f=$2} END {print int((t-f)/1024)}' /proc/meminfo)
+              echo "$(date -u +%H:%M:%S) mem-available=${avail}MB swap-used=${swap}MB java=$(pgrep -fc java || true) clang=$(pgrep -fc clang || true) ccache=$(ccache -s 2>/dev/null | awk '/cache hit/ {print $4}' | head -1)"
+            done
+          ) &
+          heartbeat=$!
+          trap 'kill "$heartbeat" 2>/dev/null || true' EXIT TERM INT
           {
             sdkmanager="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
             yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
