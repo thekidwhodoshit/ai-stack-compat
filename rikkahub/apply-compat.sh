@@ -10,12 +10,15 @@
 # 2. Imported-database guard. A database from upstream 3.x can be stamped at a version
 #    the fork also uses while having none of the fork's tables, so Room's 34->35
 #    auto-migration runs ALTER TABLE `missions` on a table that was never there and the
-#    restore dies with "no such table: missions". The Reconciler already knows how to
-#    treat such a file as an import; it just never asked whether `missions` exists.
+#    restore dies with "no such table: missions".
+#
+# 3. Unknown provider types. Upstream 3.x serialises its ChatGPT OAuth provider as
+#    "chatgpt"; this fork's sealed ProviderSetting has "codex" and none of the others, so
+#    one such entry aborts the whole settings decode and every other provider with it.
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
-# unpatched APK that fails at run time - at OCR, or at restore - which reads like an
-# upstream bug rather than a patch that did not apply.
+# unpatched APK that fails at run time - at OCR, at restore, or at settings decode -
+# which reads like an upstream bug rather than a patch that did not apply.
 #
 # Usage: apply-compat.sh [path-to-checkout]
 set -euo pipefail
@@ -24,12 +27,14 @@ root="${1:-.}"
 here="$(cd "$(dirname "$0")" && pwd)"
 io="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt"
 reconciler="$root/app/src/main/java/me/rerere/rikkahub/data/db/ImportedDatabaseReconciler.kt"
+migrator="$root/app/src/main/java/me/rerere/rikkahub/data/datastore/migration/SettingsJsonMigrator.kt"
 fragment="$here/patches/generate-text-over-stream.kt"
 
 fail() { echo "::error::$*"; exit 1; }
 
 [ -f "$io" ] || fail "missing $io"
 [ -f "$reconciler" ] || fail "missing $reconciler"
+[ -f "$migrator" ] || fail "missing $migrator"
 [ -f "$fragment" ] || fail "missing $fragment"
 
 python3 - "$io" "$fragment" <<'PY'
@@ -112,6 +117,49 @@ print("guarded", path)
 PY
 
 grep -q 'missingForkTables' "$reconciler" || fail "missions guard NOT applied"
+
+python3 - "$migrator" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+old = "            JsonInstant.encodeToString(JsonObject(root))"
+new = """            // V6: drop provider entries this build cannot deserialize. Upstream 3.x
+            // serialises its ChatGPT OAuth provider as type "chatgpt", which is not in this
+            // fork's sealed ProviderSetting hierarchy, so one unknown entry aborts the whole
+            // decode with a SerializationException and takes every other provider with it.
+            // The OAuth tokens are not in this file - they live in the credential store - so
+            // a dropped entry costs one re-login and nothing else.
+            root["providers"]?.let { element ->
+                val providers = element as? JsonArray
+                if (providers != null) {
+                    val known = setOf(
+                        "openai", "google", "claude", "codex", "grok",
+                        "gemini_oauth", "aicore", "local_litert", "local_llamacpp",
+                    )
+                    val kept = providers.filter { provider ->
+                        val type = (provider as? JsonObject)?.get("type")?.toString()?.trim('"')
+                        type == null || type in known
+                    }
+                    if (kept.size != providers.size) {
+                        Log.w(TAG, "migrate: dropped ${providers.size - kept.size} provider(s) of a type this build does not know")
+                    }
+                    root["providers"] = JsonArray(kept)
+                }
+            }
+
+            JsonInstant.encodeToString(JsonObject(root))"""
+
+if src.count(old) != 1:
+    sys.exit("error: migrator encode line not matched exactly once")
+
+path.write_text(src.replace(old, new, 1))
+print("migrated", path)
+PY
+
+grep -q 'V6: drop provider entries' "$migrator" || fail "provider filter NOT applied"
 
 echo "patches applied:"
 git -C "$root" --no-pager diff --stat
