@@ -1,8 +1,8 @@
 name: searchmob
 
-# Every step that matters tees its output to $RUNNER_TEMP, and the last step copies those
-# into logs/latest.md on the `logs-searchmob` branch - a sink with no history in common
-# with main, rewritten whole on every run.
+# Every step that matters tees its output to $RUNNER_TEMP, and the last step writes
+# logs/searchmob.md on the `logs` branch. One branch, one file per workflow: both writers
+# commit rather than force-push, so a run cannot delete the other project's report.
 
 on:
   schedule:
@@ -143,7 +143,6 @@ jobs:
 
       - name: Publish the log
         if: always()
-        working-directory: ${{ github.workspace }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -171,21 +170,25 @@ jobs:
             done
           } > "$RUNNER_TEMP/latest.md"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan "logs-searchmob"
-          git rm -rf . --quiet
-          mkdir -p logs
-          cp "$RUNNER_TEMP/latest.md" logs/latest.md
-          cat > logs/README.md <<'NOTE'
-          # searchmob logs
-
-          `latest.md` is the output of the last `searchmob` run, one section per step.
-
-          This branch is a sink, not a change. It has no history in common with `main` and is
-          never merged into it. `.github/workflows/searchmob.yml` rewrites it on every run:
-          one commit, no history, nothing committed by hand.
-          NOTE
-          git add logs
-          git commit --quiet -m "logs: run $GITHUB_RUN_ID"
-          git push --force origin HEAD:logs-searchmob
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3; do
+            dir="$(mktemp -d)"
+            if git ls-remote --exit-code --heads "$remote" logs >/dev/null 2>&1; then
+              git clone --quiet --depth 1 --branch logs "$remote" "$dir"
+            else
+              git init --quiet "$dir"
+              git -C "$dir" checkout --quiet --orphan logs
+            fi
+            mkdir -p "$dir/logs"
+            cp "$RUNNER_TEMP/latest.md" "$dir/logs/searchmob.md"
+            git -C "$dir" config user.name "github-actions[bot]"
+            git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$dir" add logs
+            git -C "$dir" commit --quiet -m "logs: searchmob run $GITHUB_RUN_ID" --allow-empty
+            if git -C "$dir" push --quiet "$remote" HEAD:logs; then
+              echo "log published"
+              break
+            fi
+            echo "push rejected on attempt $attempt; retrying"
+            sleep 10
+          done
