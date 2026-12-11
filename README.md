@@ -118,16 +118,17 @@ nothing else.
 
 | Secret | Value |
 | --- | --- |
-| `ANDROID_KEYSTORE_B64` | `seed-keystore` output, base64 |
-| `ANDROID_KEYSTORE_PASSWORD` | `android` |
-| `ANDROID_KEY_ALIAS` | `androiddebugkey` |
-| `ANDROID_KEY_PASSWORD` | `android` |
-| `DEBUG_KEYSTORE_B64` | the same base64, for SearchMob |
+| `SIGNING_KEYSTORE_B64` | `seed-keystore` output, base64 |
+| `SIGNING_KEYSTORE_PASSWORD` | `android` |
+| `SIGNING_KEY_ALIAS` | `androiddebugkey` |
+| `SIGNING_KEY_PASSWORD` | `android` |
 
-A later release installs over the previous one only if both were signed with the same key.
+Both workflows read those four and nothing else. A later release installs over the previous
+one only if both were signed with the same key.
 
 ## Licence
 
-SearchMob is AGPL-3.0-or-later, RikkaHub and its forks are AGPL-3.0. Every APK published
-here is that source at the named tag plus the patch script in this repository, which is a
-complete record of the modification.
+SearchMob is AGPL-3.0-or-later, RikkaHub and its forks are AGPL-3.0, and this repository is
+AGPL-3.0 for the same reason: what it publishes is that source at the named tag plus the
+patch here. See [LICENSE](LICENSE). Every APK is accompanied by the patch that produced it,
+which is the complete record of the modification.
