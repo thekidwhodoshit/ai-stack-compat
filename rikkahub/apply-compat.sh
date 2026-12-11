@@ -16,9 +16,14 @@
 #    "chatgpt"; this fork's sealed ProviderSetting has "codex" and none of the others, so
 #    one such entry aborts the whole settings decode and every other provider with it.
 #
+# 4. File URIs from another package. settings.json carries absolute
+#    file:///data/user/0/<package>/files/... values; the uploads are moved into this
+#    package's filesDir but the text still names the old one, so the avatar or wallpaper
+#    reads as blank. The remap is a no-op when no such string is present.
+#
 # Each edit is asserted. A substitution that silently stops matching would build an
-# unpatched APK that fails at run time - at OCR, at restore, or at settings decode -
-# which reads like an upstream bug rather than a patch that did not apply.
+# unpatched APK that fails at run time - at OCR, at restore, at settings decode, or with a
+# blank avatar - which reads like an upstream bug rather than a patch that did not apply.
 #
 # Usage: apply-compat.sh [path-to-checkout]
 set -euo pipefail
@@ -28,6 +33,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 io="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt"
 reconciler="$root/app/src/main/java/me/rerere/rikkahub/data/db/ImportedDatabaseReconciler.kt"
 migrator="$root/app/src/main/java/me/rerere/rikkahub/data/datastore/migration/SettingsJsonMigrator.kt"
+backup="$root/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt"
 fragment="$here/patches/generate-text-over-stream.kt"
 
 fail() { echo "::error::$*"; exit 1; }
@@ -35,6 +41,7 @@ fail() { echo "::error::$*"; exit 1; }
 [ -f "$io" ] || fail "missing $io"
 [ -f "$reconciler" ] || fail "missing $reconciler"
 [ -f "$migrator" ] || fail "missing $migrator"
+[ -f "$backup" ] || fail "missing $backup"
 [ -f "$fragment" ] || fail "missing $fragment"
 
 python3 - "$io" "$fragment" <<'PY'
@@ -160,6 +167,49 @@ print("migrated", path)
 PY
 
 grep -q 'V6: drop provider entries' "$migrator" || fail "provider filter NOT applied"
+
+python3 - "$backup" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+old = "                        val settings = json.decodeFromString<Settings>(SettingsJsonMigrator.migrate(settingsFile.readText()))"
+new = """                        // A backup taken in another package stores absolute file:// URIs that
+                        // name the old app's files directory. The uploads themselves are moved
+                        // into this package's filesDir, so the text is the only thing still
+                        // pointing elsewhere, and an avatar it names renders blank.
+                        val migrated = remapFileUris(
+                            SettingsJsonMigrator.migrate(settingsFile.readText()),
+                            context.filesDir.absolutePath,
+                        )
+                        val settings = json.decodeFromString<Settings>(migrated)"""
+
+old_fn = "    private fun addFile(zip: ZipOutputStream, file: File, name: String) {"
+new_fn = """    /**
+     * Repoints `file:///data/user/0/<package>/files/...` - and the `/data/data/` alias - at
+     * this package's files directory. A no-op when the settings carry no such URI, so it
+     * cannot damage a restore taken in this package.
+     */
+    private fun remapFileUris(settingsJson: String, filesDir: String): String {
+        val pattern = Regex(\"\"\"file:///data/(?:user/0|data)/[^/\"\\s]+/files/\"\"\")
+        return settingsJson.replace(pattern, \"file://\${filesDir.trimEnd('/')}/\")
+    }
+
+    private fun addFile(zip: ZipOutputStream, file: File, name: String) {"""
+
+if src.count(old) != 1:
+    sys.exit("error: settings decode line not matched exactly once")
+if src.count(old_fn) != 1:
+    sys.exit("error: addFile declaration not matched exactly once")
+
+src = src.replace(old, new, 1).replace(old_fn, new_fn, 1)
+path.write_text(src)
+print("remapped", path)
+PY
+
+grep -q 'remapFileUris' "$backup" || fail "file URI remap NOT applied"
 
 echo "patches applied:"
 git -C "$root" --no-pager diff --stat
