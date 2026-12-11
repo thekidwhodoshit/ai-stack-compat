@@ -21,9 +21,17 @@
 #    package's filesDir but the text still names the old one, so the avatar or wallpaper
 #    reads as blank. The remap is a no-op when no such string is present.
 #
+# 5. The reconciler's own two faults, found in a bug report. It creates the fork-only
+#    tables and stamps the file, but then runs backfill indices against upstream tables by
+#    name - `CREATE INDEX IF NOT EXISTS ... ON `MemoryEntity``, where IF NOT EXISTS guards
+#    the index and not the table. A backup with no MemoryEntity table throws there, the
+#    transaction rolls back the fork tables it had just created, and Room then hits
+#    "no such table: missions" exactly as before. So: create MemoryEntity when it is
+#    missing, and let one absent table stop only its own index.
+#
 # Each edit is asserted. A substitution that silently stops matching would build an
-# unpatched APK that fails at run time - at OCR, at restore, at settings decode, or with a
-# blank avatar - which reads like an upstream bug rather than a patch that did not apply.
+# unpatched APK that fails at run time - at OCR, at restore, or with a blank avatar -
+# which reads like an upstream bug rather than a patch that did not apply.
 #
 # Usage: apply-compat.sh [path-to-checkout]
 set -euo pipefail
@@ -102,6 +110,8 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
+# The guard: a file stamped at a version where `missions` should exist but doesn't is not a
+# fork database, whatever its user_version says.
 old = """                val alreadyCurrent = MODERN_COLUMN_SENTINELS.all {
                     hasColumn(db, "ConversationEntity", it)
                 }"""
@@ -118,12 +128,52 @@ new = """                // A database from upstream 3.x can carry a version num
 
 if src.count(old) != 1:
     sys.exit("error: alreadyCurrent block not matched exactly once")
+src = src.replace(old, new, 1)
 
-path.write_text(src.replace(old, new, 1))
+# The table itself. Room's DDL for MemoryEntity, copied from the entity: id is
+# autoGenerate, so INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL.
+old_const = "    private const val SHELL_COMPATIBILITY_MODE_DDL ="
+new_const = """    /**
+     * `MemoryEntity` is an upstream table, so [FORK_ONLY_DDL] never creates it - and a backup
+     * taken from a build that keeps its memories elsewhere has no such table at all. The
+     * backfill index below names it, and `CREATE INDEX IF NOT EXISTS` only guards the index,
+     * not the table, so the statement threw "no such table: main.MemoryEntity" and rolled back
+     * the transaction that had just created every fork table.
+     *
+     * Byte-for-byte Room's DDL for [me.rerere.rikkahub.data.db.entity.MemoryEntity].
+     */
+    private const val MEMORY_TABLE_DDL =
+        "CREATE TABLE IF NOT EXISTS `MemoryEntity` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `assistant_id` TEXT NOT NULL, `content` TEXT NOT NULL, `kind` TEXT NOT NULL DEFAULT 'note', `created_at` INTEGER NOT NULL DEFAULT 0, `valid_to` INTEGER, `embedding` BLOB, `embedding_model` TEXT)"
+
+    private const val SHELL_COMPATIBILITY_MODE_DDL ="""
+
+if src.count(old_const) != 1:
+    sys.exit("error: SHELL_COMPATIBILITY_MODE_DDL declaration not matched exactly once")
+src = src.replace(old_const, new_const, 1)
+
+# Create it before the indices, and let one absent table stop only its own index.
+old_run = """                        FORK_ONLY_DDL.forEach(db::execSQL)
+                        BACKFILL_INDEX_DDL.forEach(db::execSQL)"""
+new_run = """                        FORK_ONLY_DDL.forEach(db::execSQL)
+                        db.execSQL(MEMORY_TABLE_DDL)
+                        // One absent table must not undo the rest. `IF NOT EXISTS` protects the
+                        // index, not the table it names, so each statement stands alone.
+                        BACKFILL_INDEX_DDL.forEach { ddl ->
+                            runCatching { db.execSQL(ddl) }
+                                .onFailure { Log.w(TAG, "reconcile: skipped index: ${it.message}") }
+                        }"""
+
+if src.count(old_run) != 1:
+    sys.exit("error: FORK_ONLY_DDL/BACKFILL_INDEX_DDL pair not matched exactly once")
+src = src.replace(old_run, new_run, 1)
+
+path.write_text(src)
 print("guarded", path)
 PY
 
 grep -q 'missingForkTables' "$reconciler" || fail "missions guard NOT applied"
+grep -q 'MEMORY_TABLE_DDL =' "$reconciler" || fail "MemoryEntity DDL NOT added"
+grep -q 'skipped index' "$reconciler" || fail "backfill indices NOT made tolerant"
 
 python3 - "$migrator" <<'PY'
 import pathlib
@@ -194,7 +244,7 @@ new_fn = """    /**
      */
     private fun remapFileUris(settingsJson: String, filesDir: String): String {
         val pattern = Regex(\"\"\"file:///data/(?:user/0|data)/[^/\"\\\\s]+/files/\"\"\")
-        return settingsJson.replace(pattern, \"file://\" + filesDir.trimEnd('/') + \"/\")
+        return settingsJson.replace(pattern, "file://" + filesDir.trimEnd('/') + "/")
     }
 
     private fun addFile(zip: ZipOutputStream, file: File, name: String) {"""
@@ -210,7 +260,7 @@ print("remapped", path)
 PY
 
 grep -q 'remapFileUris' "$backup" || fail "file URI remap NOT applied"
-grep -q 'file://\" + filesDir' "$backup" || fail "file URI remap builds a literal, not a path"
+grep -q 'file://" + filesDir' "$backup" || fail "file URI remap builds a literal, not a path"
 
 echo "patches applied:"
 git -C "$root" --no-pager diff --stat
