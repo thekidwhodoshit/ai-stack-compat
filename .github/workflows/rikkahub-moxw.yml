@@ -3,9 +3,11 @@ name: rikkahub-moxw
 # Builds the Moxw Agent APK with four patches applied by rikkahub/apply-compat.sh.
 # Everything else is wuyhong715/rikkahub-agent-pure at the tag, unmodified.
 #
-# Every step that matters tees its output to $RUNNER_TEMP, and the last step writes
-# logs/rikkahub.md on the `logs` branch. One branch, one file per workflow: both writers
-# commit rather than force-push, so a run cannot delete the other project's report.
+# Each step writes its output to a file in $RUNNER_TEMP, and the last step writes
+# logs/rikkahub.md on the `logs` branch. Output is redirected, never piped into tee: a
+# Gradle run leaves Kotlin and native child processes holding the write end of the pipe,
+# so tee never sees EOF and the step hangs after the build has already finished. That is
+# what froze run #2.
 
 on:
   schedule:
@@ -39,7 +41,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
           {
             # `releases/latest` on the upstream repository is pinned to the Pure line,
             # so the Moxw line is selected by its tag suffix instead.
@@ -63,7 +64,8 @@ jobs:
             else
               echo "skip=false" >> "$GITHUB_OUTPUT"
             fi
-          } 2>&1 | tee "$RUNNER_TEMP/resolve.log"
+          } > "$RUNNER_TEMP/resolve.log" 2>&1
+          cat "$RUNNER_TEMP/resolve.log"
 
       - name: Check out this repo
         if: steps.tag.outputs.skip != 'true'
@@ -81,8 +83,10 @@ jobs:
       - name: Apply the rikkahub patches
         if: steps.tag.outputs.skip != 'true'
         run: |
-          set -o pipefail
-          bash rikkahub/apply-compat.sh upstream 2>&1 | tee "$RUNNER_TEMP/patch.log"
+          bash rikkahub/apply-compat.sh upstream > "$RUNNER_TEMP/patch.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/patch.log"
+          exit $status
 
       - name: Set up JDK 17
         if: steps.tag.outputs.skip != 'true'
@@ -99,14 +103,14 @@ jobs:
       - name: Install ccache
         if: steps.tag.outputs.skip != 'true'
         run: |
-          set -o pipefail
           {
             sudo apt-get install -y -qq ccache > /dev/null 2>&1 || {
               sudo apt-get update -qq
               sudo apt-get install -y -qq ccache
             }
             ccache --version | head -1
-          } 2>&1 | tee "$RUNNER_TEMP/ccache.log"
+          } > "$RUNNER_TEMP/ccache.log" 2>&1
+          cat "$RUNNER_TEMP/ccache.log"
 
       - name: Cache ccache
         if: steps.tag.outputs.skip != 'true'
@@ -146,7 +150,6 @@ jobs:
         if: steps.tag.outputs.skip != 'true'
         working-directory: upstream/web-ui
         run: |
-          set -o pipefail
           {
             if [ -f bun.lock ]; then
               echo "bun.lock present"
@@ -154,7 +157,8 @@ jobs:
               echo "bun.lock missing -> generating from the pnpm pins"
               bun install
             fi
-          } 2>&1 | tee "$RUNNER_TEMP/lockfile.log"
+          } > "$RUNNER_TEMP/lockfile.log" 2>&1
+          cat "$RUNNER_TEMP/lockfile.log"
 
       - name: Restore the signing key
         if: steps.tag.outputs.skip != 'true'
@@ -165,7 +169,6 @@ jobs:
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          set -o pipefail
           {
             # No throwaway key: an APK signed with a different key cannot install over the
             # previous build, which turns every release into a wipe and a restore.
@@ -181,26 +184,34 @@ jobs:
               echo "keyPassword=$KEY_PASSWORD"
             } > local.properties
             echo "signing key restored"
-          } 2>&1 | tee "$RUNNER_TEMP/signing.log"
+          } > "$RUNNER_TEMP/signing.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/signing.log"
+          exit $status
 
+      # Redirected, not piped: Gradle leaves Kotlin and native children holding the write
+      # end of a pipe, so `| tee` never sees EOF and the step hangs after the build is done.
       - name: Install platform 37 and assemble
         if: steps.tag.outputs.skip != 'true'
+        timeout-minutes: 60
         working-directory: upstream
         run: |
-          set -o pipefail
           {
             sdkmanager="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
             yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
             "$sdkmanager" "platforms;android-37.0"
             chmod +x ./gradlew
             ./gradlew --no-daemon :app:assembleMoxwRelease
-          } 2>&1 | tee "$RUNNER_TEMP/assemble.log"
+          } > "$RUNNER_TEMP/assemble.log" 2>&1
+          status=$?
+          tail -n 200 "$RUNNER_TEMP/assemble.log"
+          exit $status
 
       - name: Show ccache stats
         if: always() && steps.tag.outputs.skip != 'true'
         run: |
-          set -o pipefail
-          ccache -s -v 2>&1 | tee "$RUNNER_TEMP/ccache-stats.log" || true
+          ccache -s -v > "$RUNNER_TEMP/ccache-stats.log" 2>&1 || true
+          cat "$RUNNER_TEMP/ccache-stats.log"
 
       - name: Publish the release
         if: steps.tag.outputs.skip != 'true'
@@ -210,7 +221,6 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
           RELEASE: ${{ steps.tag.outputs.release }}
         run: |
-          set -o pipefail
           {
             apk="$(find app/build/outputs/apk -name '*.apk' | grep -i universal | head -n1)"
             if [ -z "$apk" ]; then
@@ -225,7 +235,10 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --title "RikkaHub Agent (Moxw) $TAG" \
               --notes "Built from wuyhong715/rikkahub-agent-pure at $TAG with rikkahub/apply-compat.sh applied: generateText streams on the chatgpt.com host, a restored database without the fork's missions table is treated as an import, provider types this build cannot decode are dropped, and file:// URIs are repointed at this package. Signed with this repository's key; uninstall the upstream app once before the first install."
-          } 2>&1 | tee "$RUNNER_TEMP/publish.log"
+          } > "$RUNNER_TEMP/publish.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/publish.log"
+          exit $status
 
       # Runs even when a step above failed, because a red run is the one whose output is
       # worth keeping. A step that never ran leaves no log, and the report says so rather
