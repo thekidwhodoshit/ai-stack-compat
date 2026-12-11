@@ -262,7 +262,7 @@ jobs:
           } > "$RUNNER_TEMP/latest.md"
 
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          # A throwaway clone keeps the branch's other file, and keeps this step away from
+          # A throwaway clone keeps the branch's other file and keeps this step away from
           # the workspace, which still holds the untracked upstream checkout.
           for attempt in 1 2 3; do
             dir="$(mktemp -d)"
@@ -271,25 +271,25 @@ jobs:
             else
               git init --quiet "$dir"
               git -C "$dir" checkout --quiet --orphan logs
-              git -C "$dir" rm -rf . --quiet || true
             fi
             mkdir -p "$dir/logs"
             cp "$RUNNER_TEMP/latest.md" "$dir/logs/rikkahub.md"
-            cat > "$dir/logs/README.md" <<'NOTE'
-          # Build logs
-
-          One file per workflow: `rikkahub.md` and `searchmob.md`. Each is rewritten by its own
-          run, so a build is read here instead of in a phone browser scrolling a live job.
-
-          Each step is truncated to its last 400 lines - the error is in the tail, and the full
-          log stays in the run. This branch is a sink: no history in common with `main`, never
-          merged, nothing committed by hand.
-          NOTE
+            printf '%s\n' \
+              '# Build logs' \
+              '' \
+              'One file per workflow: `rikkahub.md` and `searchmob.md`. Each is rewritten by' \
+              'its own run, so a build is read here instead of in a phone browser scrolling a' \
+              'live job.' \
+              '' \
+              'Each step is truncated to its last 400 lines - the error is in the tail, and the' \
+              'full log stays in the run. This branch is a sink: no history in common with' \
+              '`main`, never merged, nothing committed by hand.' \
+              > "$dir/logs/README.md"
             git -C "$dir" config user.name "github-actions[bot]"
             git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git -C "$dir" add logs
             git -C "$dir" commit --quiet -m "logs: rikkahub run $GITHUB_RUN_ID" --allow-empty
-            if git -C "$dir" push --quiet origin HEAD:logs; then
+            if git -C "$dir" push --quiet "$remote" HEAD:logs; then
               echo "log published"
               break
             fi
