@@ -1,7 +1,7 @@
 # rikkahub
 
-- run: 48948938722, attempt 1
-- at: 2026-12-12T07:52:44Z
+- run: 48950862273, attempt 1
+- at: 2026-12-12T08:15:19Z
 - upstream tag: 3.3.4
 - result: failure
 
@@ -9,8 +9,8 @@
 
 ```
 upstream tag: 3.3.4
-patch id:    p9258891e
-release tag: rikkahub/3.3.4-p9258891e
+patch id:    p19fe2dd2
+release tag: rikkahub/3.3.4-p19fe2dd2
 ```
 
 ## patch
@@ -37,7 +37,6 @@ placeholder written; package_name must match applicationId or the google-service
 ## assemble
 
 ```
-> Task :ui:generateReleaseLintModel
 > Task :ui:prepareLintJarForPublish
 > Task :web:createFullJarRelease
 > Task :web:extractProguardFiles
@@ -57,7 +56,6 @@ placeholder written; package_name must match applicationId or the google-service
 > Task :ai:mergeReleaseJavaResource
 > Task :ai:syncReleaseLibJars
 > Task :ai:bundleReleaseLocalLintAar
-> Task :app:mergeGithubReleaseResources
 > Task :web:checkReleaseAarMetadata
 > Task :web:extractDeepLinksForAarRelease
 > Task :web:extractReleaseAnnotations
@@ -122,6 +120,7 @@ placeholder written; package_name must match applicationId or the google-service
 > Task :oauth:syncReleaseLibJars
 > Task :oauth:bundleReleaseLocalLintAar
 > Task :ai:writeReleaseLintModelMetadata
+> Task :app:processGithubReleaseResources
 
 > Task :search:compileReleaseKotlin
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/main/java/me/rerere/search/GrokSearchService.kt:136:74 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
@@ -139,7 +138,7 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/
 > Task :search:mergeReleaseGeneratedProguardFiles
 > Task :search:exportReleaseConsumerProguardFiles
 > Task :search:bundleLibCompileToJarRelease
-> Task :app:processGithubReleaseResources
+> Task :common:lintVitalAnalyzeRelease
 > Task :search:bundleLibRuntimeToJarRelease
 > Task :search:processReleaseJavaRes
 > Task :search:createFullJarRelease
@@ -148,7 +147,6 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/
 > Task :search:mergeReleaseJavaResource
 > Task :search:syncReleaseLibJars
 > Task :search:bundleReleaseLocalLintAar
-> Task :common:lintVitalAnalyzeRelease
 > Task :document:writeReleaseLintModelMetadata
 > Task :ai:lintVitalAnalyzeRelease
 > Task :document:lintVitalAnalyzeRelease
@@ -157,12 +155,12 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/
 > Task :mediagen:writeReleaseLintModelMetadata
 > Task :mediagen:lintVitalAnalyzeRelease
 > Task :oauth:writeReleaseLintModelMetadata
+> Task :app:kspGithubReleaseKotlin
 > Task :oauth:lintVitalAnalyzeRelease
 > Task :search:writeReleaseLintModelMetadata
 > Task :speech:writeReleaseLintModelMetadata
 > Task :terminal:lintVitalAnalyzeRelease
 > Task :terminal:writeReleaseLintModelMetadata
-> Task :app:kspGithubReleaseKotlin
 > Task :search:lintVitalAnalyzeRelease
 > Task :ui:writeReleaseLintModelMetadata
 > Task :web:lintVitalAnalyzeRelease
@@ -189,16 +187,18 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/
 > Task :ui:lintVitalAnalyzeRelease
 
 > Task :app:compileGithubReleaseKotlin FAILED
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:93:45 'fun JsonObjectBuilder.put(key: String, value: String?): JsonElement?' cannot be called in this context with an implicit receiver. Use an explicit receiver if necessary.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:232:43 No parameter with name 'ignoreCase' found.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:235:45 Argument type mismatch: actual type is 'Any', but 'String' was expected.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:238:50 Argument type mismatch: actual type is 'Any', but 'String?' was expected.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:243:36 Candidate 'fun Model.findProvider(providers: List<ProviderSetting>, checkOverwrite: Boolean = ...): ProviderSetting?' is inapplicable because of a receiver type mismatch.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:244:53 Unresolved reference 'displayName' on receiver of type 'Any'.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:245:26 Unresolved reference 'enabled' on receiver of type 'Any'.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:246:66 Unresolved reference 'displayName' on receiver of type 'Any'.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:248:24 Argument type mismatch: actual type is 'Any', but 'Model' was expected.
-e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:248:34 Argument type mismatch: actual type is 'Any', but 'ProviderSetting' was expected.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:73:42 Argument type mismatch: actual type is 'JsonObjectBuilder.(??? (Unknown type for value parameter schema)) -> Unit', but 'JsonObjectBuilder.() -> Unit' was expected.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:73:44 Cannot infer type for value parameter 'schema'. Specify it explicitly.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:74:47 Argument type mismatch: actual type is 'JsonObjectBuilder.(??? (Unknown type for value parameter prop)) -> Unit', but 'JsonObjectBuilder.() -> Unit' was expected.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:74:49 Cannot infer type for value parameter 'prop'. Specify it explicitly.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:83:47 Argument type mismatch: actual type is 'JsonObjectBuilder.(??? (Unknown type for value parameter prop)) -> Unit', but 'JsonObjectBuilder.() -> Unit' was expected.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:83:49 Cannot infer type for value parameter 'prop'. Specify it explicitly.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:92:47 Argument type mismatch: actual type is 'JsonObjectBuilder.(??? (Unknown type for value parameter prop)) -> Unit', but 'JsonObjectBuilder.() -> Unit' was expected.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:92:49 Cannot infer type for value parameter 'prop'. Specify it explicitly.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:94:48 Argument type mismatch: actual type is 'JsonArrayBuilder.(??? (Unknown type for value parameter item)) -> Unit', but 'JsonArrayBuilder.() -> Unit' was expected.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:94:50 Cannot infer type for value parameter 'item'. Specify it explicitly.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:104:48 Argument type mismatch: actual type is 'JsonObjectBuilder.(??? (Unknown type for value parameter prop)) -> Unit', but 'JsonObjectBuilder.() -> Unit' was expected.
+e: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:104:50 Cannot infer type for value parameter 'prop'. Specify it explicitly.
 
 [Incubating] Problems report is available at: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/build/reports/problems/problems-report.html
 
@@ -207,10 +207,10 @@ FAILURE: Build failed with an exception.
 * What went wrong:
 Execution failed for task ':app:compileGithubReleaseKotlin' (registered by plugin 'com.android.internal.application').
 > A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
-   > Kotlin compiler: DSL_SCOPE_VIOLATION
+   > Kotlin compiler: ARGUMENT_TYPE_MISMATCH
        Kotlin compiler error
-         'fun JsonObjectBuilder.put(key: String, value: String?): JsonElement?' cannot be called in this context with an implicit receiver. Use an explicit receiver if necessary.
-         Location: /home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt line 93
+         Argument type mismatch: actual type is 'JsonObjectBuilder.(??? (Unknown type for value parameter schema)) -> Unit', but 'JsonObjectBuilder.() -> Unit' was expected.
+         Location: /home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt line 73
 
 * Try:
 > Run with --info or --debug option to get more log output.
@@ -397,7 +397,7 @@ Caused by: org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionExcept
 	at org.gradle.internal.execution.impl.DefaultExecutionEngine$1.execute(DefaultExecutionEngine.java:68)
 	at org.gradle.api.internal.tasks.execution.ExecuteActionsTaskExecuter.executeIfValid(ExecuteActionsTaskExecuter.java:132)
 	... 61 more
-Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: 'fun JsonObjectBuilder.put(key: String, value: String?): JsonElement?' cannot be called in this context with an implicit receiver. Use an explicit receiver if necessary.
+Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Argument type mismatch: actual type is 'JsonObjectBuilder.(??? (Unknown type for value parameter schema)) -> Unit', but 'JsonObjectBuilder.() -> Unit' was expected.
 	at org.jetbrains.kotlin.gradle.plugin.diagnostics.DefaultCompilerDiagnosticsProblemsReporter.reportCompilerMessage(CompilerDiagnosticsProblemsReporter.kt:63)
 	at org.jetbrains.kotlin.compilerRunner.btapi.ProblemsApiCompilerMessageRenderer.replayTo(ProblemsApiCompilerMessageRenderer.kt:88)
 	at org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork.execute(BuildToolsApiCompilationWork.kt:251)
@@ -434,7 +434,7 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: 'fun Jso
 	... 2 more
 
 
-BUILD FAILED in 2m 57s
+BUILD FAILED in 3m 27s
 497 actionable tasks: 497 executed
 Configuration cache entry stored.
 ```
