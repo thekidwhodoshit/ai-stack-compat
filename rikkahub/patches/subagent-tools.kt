@@ -36,17 +36,17 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "SubAgentTools"
 private const val DISPATCH_TOOL_NAME = "dispatch_subagent"
-private const val CHILD_MAX_STEPS = 64
 private val RETURN_SHAPES = setOf("answer", "verbatim", "full")
 
 /**
  * The sub-agent dispatch tool (rikkahub/SUBAGENTS.md §5).
  *
  * A dispatch runs a fresh AgentLoop in a child context: system prompt + brief, its own
- * toolset, its own worker model. The child's tool results live and die inside that loop;
- * only the child's final message returns, shaped by the dispatch's `return` parameter.
- * The full child transcript is parked under /tool_outputs/ and its path is reported, so
- * the dispatching agent (or the operator) can audit exactly what the sub did without the
+ * toolset, its own worker model, its own reasoning level and step budget (assistant
+ * settings). The child's tool results live and die inside that loop; only the child's
+ * final message returns, shaped by the dispatch's `return` parameter. The full child
+ * transcript is parked under /tool_outputs/ and its path is reported, so the
+ * dispatching agent (or the operator) can audit exactly what the sub did without the
  * transcript ever entering the parent context.
  *
  * Approval model (operator decision 1b): the dispatch call itself is the approval moment.
@@ -195,7 +195,7 @@ internal fun createSubAgentDispatchTool(
                     messages = messages,
                     tools = childTools,
                     stream = false,
-                    maxSteps = CHILD_MAX_STEPS,
+                    maxSteps = assistant.subAgentMaxSteps.coerceIn(1, 256),
                 ),
                 object : AgentHooks {
                     override suspend fun prepareStep(stepMessages: List<UIMessage>): StepRequest =
@@ -205,6 +205,7 @@ internal fun createSubAgentDispatchTool(
                                 model = worker.model,
                                 customHeaders = worker.model.customHeaders,
                                 customBody = worker.model.customBodies,
+                                reasoningLevel = assistant.subAgentReasoning,
                             ),
                         )
                 },
