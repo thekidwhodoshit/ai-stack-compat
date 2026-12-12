@@ -57,7 +57,10 @@
 #      while OFF, so the switch lives in its own always-present CardGroup and the
 #      rest appears under it once enabled. The worker thinking control reuses
 #      mainline's ReasoningButton; the step field copies the commit-on-blur numeric
-#      pattern of contextMessageLimit.
+#      pattern of contextMessageLimit. Return-shape options are stored lowercase
+#      (the schema's contract) and displayed capitalized through optionToString;
+#      every control carries supporting text that explains what it does in plain
+#      language (operator request, 2026-12-12).
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -298,7 +301,10 @@ PY
 #    into the Column body - CardGroup's content lambda is a non-composable builder,
 #    and composable calls inside it are a compile error (found by the first red
 #    build). ReasoningButton and the commit-on-blur numeric pattern are mainline's
-#    own, copied from this same file.
+#    own, copied from this same file. Return-shape options are stored lowercase (the
+#    schema's contract) and displayed capitalized through optionToString; every
+#    control carries supporting text that explains what it does in plain language
+#    (operator request, 2026-12-12).
 python3 - "$basic_page" <<'PY'
 import pathlib
 import sys
@@ -327,7 +333,7 @@ new = """                        valueRange = 0f..1f,
             switchItem(
                 checked = assistant.subAgentEnabled,
                 onCheckedChange = { onUpdate(assistant.copy(subAgentEnabled = it)) },
-                supportingContent = { Text("Adds the dispatch_subagent tool. Every dispatch asks for approval and shows its brief and granted tools.") },
+                supportingContent = { Text("Lets this assistant delegate jobs to a sub-agent that runs in its own context with its own tools and model. Every dispatch needs your approval first - you'll see the job and the tools it may use before it starts, and every run leaves a transcript you can audit.") },
                 headlineContent = { Text("Sub Agent") },
             )
         }
@@ -346,7 +352,7 @@ new = """                        valueRange = 0f..1f,
             CardGroup {
                 formItem(
                     headlineContent = { Text("Worker model") },
-                    supportingContent = { Text("Default for dispatches that don't name one. Without this, every dispatch must name a model.") },
+                    supportingContent = { Text("The model the sub-agent runs on. Pick a cheap or free one for grunt work and keep the main model for judgment calls. If this is empty, every dispatch has to name a model itself.") },
                 ) {
                     ModelField(
                         model = workerListState.currentModel,
@@ -355,6 +361,7 @@ new = """                        valueRange = 0f..1f,
                 }
                 item(
                     headlineContent = { Text("Worker thinking") },
+                    supportingContent = { Text("How much the sub-agent reasons before acting. Off is fastest and cheapest for mechanical jobs like copying files; higher levels earn their cost on judgment calls.") },
                     trailingContent = {
                         ReasoningButton(
                             reasoningLevel = assistant.subAgentReasoning,
@@ -366,7 +373,7 @@ new = """                        valueRange = 0f..1f,
                 )
                 formItem(
                     headlineContent = { Text("Max steps") },
-                    supportingContent = { Text("Upper bound on the sub's model turns per dispatch.") },
+                    supportingContent = { Text("The most turns a sub-agent gets before it's stopped. Long jobs need more; small errands waste less on a runaway.") },
                 ) {
                     var maxStepsInput by remember(
                         assistant.id,
@@ -420,18 +427,25 @@ new = """                        valueRange = 0f..1f,
                 }
                 formItem(
                     headlineContent = { Text("Default return shape") },
+                    supportingContent = { Text("What the sub's final report looks like. Full hands back the complete requested content, byte-for-byte. Verbatim quotes the located blocks with file and line numbers. Answer summarizes, but every claim carries the quote it came from.") },
                 ) {
                     Select(
                         options = listOf("answer", "verbatim", "full"),
                         selectedOption = assistant.subAgentReturn,
                         onOptionSelected = { onUpdate(assistant.copy(subAgentReturn = it)) },
                         modifier = Modifier.fillMaxWidth(),
-                        optionToString = { it },
+                        optionToString = { shape ->
+                            when (shape) {
+                                "full" -> "Full"
+                                "verbatim" -> "Verbatim"
+                                else -> "Answer"
+                            }
+                        },
                     )
                 }
                 formItem(
                     headlineContent = { Text("Sub system prompt") },
-                    supportingContent = { Text("Optional. Replaces the built-in one-job playbook entirely when set.") },
+                    supportingContent = { Text("Optional. Your own playbook for the sub-agent, replacing the built-in one entirely. The built-in tells it: one job only, report every claim with its source, and attach receipts for anything it writes.") },
                 ) {
                     OutlinedTextField(
                         value = assistant.subAgentSystemPrompt ?: "",
@@ -484,6 +498,8 @@ grep -q 'headlineContent = { Text("Sub Agent") }' "$basic_page" \
   || fail "Sub Agent card NOT applied"
 grep -q 'headlineContent = { Text("Worker thinking") }' "$basic_page" \
   || fail "Worker thinking control NOT applied"
+grep -q '"full" -> "Full"' "$basic_page" \
+  || fail "capitalized return-shape labels NOT applied"
 grep -q 'if (assistant.subAgentEnabled) {' "$basic_page" \
   || fail "Sub Agent conditional section NOT applied"
 
