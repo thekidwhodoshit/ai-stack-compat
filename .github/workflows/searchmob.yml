@@ -4,6 +4,11 @@ name: searchmob
 # logs/searchmob.md on the `logs` branch. Output is redirected, never piped into tee: a
 # Gradle run leaves Kotlin daemons holding the write end of the pipe, so tee never sees
 # EOF and the step hangs after the build has finished.
+#
+# The checkout is pinned to the COMMIT the tag points at, not the tag: tags are
+# mutable, and a deleted or force-pushed upstream tag would leave a release whose
+# corresponding source reference dangles (AGPL section 6). Every release also
+# attaches the complete patched source tree the APK was built from.
 
 on:
   schedule:
@@ -50,8 +55,21 @@ jobs:
               echo "::error::could not resolve any upstream tag"
               exit 1
             fi
+            # Pin the source: resolve the tag to the COMMIT it points at, so the
+            # release's corresponding source cannot dangle if upstream deletes or
+            # force-pushes the tag. Annotated tags need the ^{} dereference.
+            upstream_sha="$(git ls-remote "https://github.com/FlintWave/SearchMob.git" "refs/tags/$tag^{}" | awk '{print $1}')"
+            if [ -z "$upstream_sha" ]; then
+              upstream_sha="$(git ls-remote "https://github.com/FlintWave/SearchMob.git" "refs/tags/$tag" | awk '{print $1}')"
+            fi
+            if [ -z "$upstream_sha" ]; then
+              echo "::error::could not resolve $tag to a commit"
+              exit 1
+            fi
             echo "upstream tag: $tag"
+            echo "upstream commit: $upstream_sha"
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=$upstream_sha" >> "$GITHUB_OUTPUT"
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
               echo "already published here; nothing to do"
@@ -65,12 +83,12 @@ jobs:
         if: steps.tag.outputs.skip != 'true'
         uses: actions/checkout@v7
 
-      - name: Check out upstream at the tag
+      - name: Check out upstream at the pinned commit
         if: steps.tag.outputs.skip != 'true'
         uses: actions/checkout@v7
         with:
           repository: FlintWave/SearchMob
-          ref: ${{ steps.tag.outputs.tag }}
+          ref: ${{ steps.tag.outputs.upstream_sha }}
           path: upstream
 
       - name: Apply the compatibility patch
@@ -135,6 +153,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
+          UPSTREAM_SHA: ${{ steps.tag.outputs.upstream_sha }}
         run: |
           {
             apk="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n1)"
@@ -142,11 +161,20 @@ jobs:
             version="${TAG#v}"
             mkdir -p ../dist
             cp "$apk" "../dist/searchmob-${version}-content.apk"
-            ( cd ../dist && sha256sum -- *.apk > SHA256SUMS )
-            gh release create "$TAG" "../dist/searchmob-${version}-content.apk" ../dist/SHA256SUMS \
+            # AGPL corresponding source: the complete patched tree this APK was
+            # built from, so it travels with the binary regardless of what
+            # upstream does to its tags or history.
+            tar -czf "../dist/searchmob-${version}-source.tar.gz" \
+              --exclude='.git' \
+              --exclude='build' \
+              --exclude='.gradle' \
+              --exclude='node_modules' \
+              .
+            ( cd ../dist && sha256sum -- * > SHA256SUMS )
+            gh release create "$TAG" "../dist/searchmob-${version}-content.apk" "../dist/searchmob-${version}-source.tar.gz" ../dist/SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" \
               --title "SearchMob $TAG with the SearXNG content field" \
-              --notes "Built from FlintWave/SearchMob at $TAG with searchmob/apply-compat.sh applied: SearchResult gains a content field mirroring snippet, and the server's JSON writer sets encodeDefaults = true, so RikkaHub's SearXNG provider parses the response. Debug build, signed with this repo's debug keystore."
+              --notes "Built from FlintWave/SearchMob at commit $UPSTREAM_SHA (tag $TAG) with searchmob/apply-compat.sh applied: SearchResult gains a content field mirroring snippet, and the server's JSON writer sets encodeDefaults = true, so RikkaHub's SearXNG provider parses the response. Debug build, signed with this repo's debug keystore. The -source.tar.gz asset is the complete patched tree the APK was built from (AGPL corresponding source)."
           } > "$RUNNER_TEMP/publish.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/publish.log"
