@@ -1,7 +1,7 @@
 # rikkahub
 
-- run: 48954718720, attempt 1
-- at: 2026-12-12T09:04:23Z
+- run: 48957358856, attempt 1
+- at: 2026-12-12T09:31:10Z
 - upstream tag: 3.3.4
 - result: success
 
@@ -9,8 +9,8 @@
 
 ```
 upstream tag: 3.3.4
-patch id:    paf00c10d
-release tag: rikkahub/3.3.4-paf00c10d
+patch id:    p1f7a6437
+release tag: rikkahub/3.3.4-p1f7a6437
 ```
 
 ## patch
@@ -18,10 +18,15 @@ release tag: rikkahub/3.3.4-paf00c10d
 ```
 registered upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt
 suffixed upstream/app/build.gradle.kts
+captured upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt
+labelled upstream/app/src/main/AndroidManifest.xml
 patches applied:
- app/build.gradle.kts                                                  | 2 ++
- app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt | 1 +
- 2 files changed, 3 insertions(+)
+ .../providers/openai/ChatCompletionsAPI.kt         | 10 ++++++-
+ ai/src/main/java/me/rerere/ai/util/RequestLog.kt   | 31 ++++++++++++++++++++++
+ app/build.gradle.kts                               |  2 ++
+ app/src/main/AndroidManifest.xml                   |  2 +-
+ .../rikkahub/data/ai/tools/ChatToolFactory.kt      |  1 +
+ 5 files changed, 44 insertions(+), 2 deletions(-)
 ```
 
 ## signing
@@ -39,9 +44,37 @@ placeholder written; package_name must match the patched applicationId (me.rerer
 ## assemble
 
 ```
+
+> Task :ai:compileReleaseKotlin
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:257:78 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:260:40 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:313:86 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:316:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt:152:41 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt:217:86 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt:220:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt:111:42 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt:118:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:73:78 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:76:40 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:163:82 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:166:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:211:60 Redundant call of conversion method.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:225:82 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:296:78 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:350:74 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/Message.kt:303:30 'data class ToolCall : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/Message.kt:304:30 'data class ToolResult : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/Message.kt:305:30 'data object Search : UIMessagePart' is deprecated. Deprecated.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/UIMessagePart.kt:140:26 'data class ToolCall : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/UIMessagePart.kt:140:37 'data class ToolCall : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/UIMessagePart.kt:141:20 'constructor(toolCallId: String, toolName: String, arguments: String, approvalState: ToolApprovalState = ..., metadata: JsonObject? = ...): UIMessagePart.ToolCall' is deprecated. Use UIMessagePart.Tool instead.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/util/ErrorParser.kt:46:9 'when' is exhaustive so 'else' is redundant here.
+
 > Task :app:checkGithubReleaseAarMetadata
 > Task :app:createGithubReleaseCompatibleScreenManifests
 > Task :ai:extractDeepLinksRelease
+> Task :app:packageGithubReleaseResources
 > Task :ai:processReleaseManifest
 > Task :app:extractDeepLinksGithubRelease
 > Task :common:extractDeepLinksRelease
@@ -59,7 +92,6 @@ placeholder written; package_name must match the patched applicationId (me.rerer
 > Task :speech:extractDeepLinksRelease
 > Task :speech:processReleaseManifest
 > Task :terminal:extractDeepLinksRelease
-> Task :app:packageGithubReleaseResources
 > Task :terminal:processReleaseManifest
 > Task :ui:extractDeepLinksRelease
 > Task :ui:processReleaseManifest
@@ -67,138 +99,112 @@ placeholder written; package_name must match the patched applicationId (me.rerer
 > Task :web:processReleaseManifest
 > Task :workspace:extractDeepLinksRelease
 > Task :workspace:processReleaseManifest
-
-> Task :ai:compileReleaseKotlin
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:257:78 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:260:40 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:313:86 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/claude/ClaudeProvider.kt:316:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt:152:41 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt:217:86 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/google/GoogleProvider.kt:220:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt:110:86 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt:113:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:73:78 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:76:40 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:163:82 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:166:36 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:211:60 Redundant call of conversion method.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:225:82 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:296:78 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/provider/providers/openai/OpenAIProvider.kt:350:74 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/Message.kt:303:30 'data class ToolCall : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/Message.kt:304:30 'data class ToolResult : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/Message.kt:305:30 'data object Search : UIMessagePart' is deprecated. Deprecated.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/UIMessagePart.kt:140:26 'data class ToolCall : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/UIMessagePart.kt:140:37 'data class ToolCall : UIMessagePart' is deprecated. Use UIMessagePart.Tool instead.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/ui/UIMessagePart.kt:141:20 'constructor(toolCallId: String, toolName: String, arguments: String, approvalState: ToolApprovalState = ..., metadata: JsonObject? = ...): UIMessagePart.ToolCall' is deprecated. Use UIMessagePart.Tool instead.
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main/java/me/rerere/ai/util/ErrorParser.kt:46:9 'when' is exhaustive so 'else' is redundant here.
-
 > Task :app:parseGithubReleaseLocalResources
 > Task :app:generateGithubReleaseRFile
 > Task :common:mapReleaseSourceSetPaths
 > Task :common:compileReleaseLibraryResources
-> Task :app:processGithubReleaseMainManifest
 > Task :document:mapReleaseSourceSetPaths
 > Task :document:compileReleaseLibraryResources
 > Task :material3:mapReleaseSourceSetPaths
 > Task :material3:compileReleaseLibraryResources
 > Task :mediagen:mapReleaseSourceSetPaths
-> Task :mediagen:compileReleaseLibraryResources
-> Task :oauth:mapReleaseSourceSetPaths
-> Task :app:processGithubReleaseManifest
 > Task :ai:compileReleaseJavaWithJavac
-> Task :oauth:compileReleaseLibraryResources
+> Task :mediagen:compileReleaseLibraryResources
 > Task :ai:mergeReleaseGeneratedProguardFiles
 > Task :ai:exportReleaseConsumerProguardFiles
 > Task :ai:bundleLibCompileToJarRelease
-> Task :app:processGithubReleaseManifestForPackage
+> Task :ai:bundleLibRuntimeToJarRelease
+> Task :oauth:mapReleaseSourceSetPaths
+> Task :oauth:compileReleaseLibraryResources
 > Task :search:mapReleaseSourceSetPaths
 > Task :search:compileReleaseLibraryResources
 > Task :speech:mapReleaseSourceSetPaths
 > Task :speech:compileReleaseLibraryResources
 > Task :terminal:mapReleaseSourceSetPaths
 > Task :terminal:compileReleaseLibraryResources
-> Task :ai:bundleLibRuntimeToJarRelease
 > Task :ui:mapReleaseSourceSetPaths
-> Task :web:mapReleaseSourceSetPaths
 > Task :ui:compileReleaseLibraryResources
+> Task :web:mapReleaseSourceSetPaths
 > Task :web:compileReleaseLibraryResources
 > Task :workspace:mapReleaseSourceSetPaths
 > Task :workspace:compileReleaseLibraryResources
 > Task :common:bundleLibRuntimeToJarRelease
 > Task :document:bundleLibRuntimeToJarRelease
-> Task :mediagen:bundleLibRuntimeToJarRelease
 > Task :material3:bundleLibRuntimeToJarRelease
+> Task :mediagen:bundleLibRuntimeToJarRelease
 > Task :oauth:bundleLibRuntimeToJarRelease
-> Task :terminal:bundleLibRuntimeToJarRelease
 > Task :speech:bundleLibRuntimeToJarRelease
-> Task :web:bundleLibRuntimeToJarRelease
+> Task :terminal:bundleLibRuntimeToJarRelease
 > Task :ui:bundleLibRuntimeToJarRelease
+> Task :web:bundleLibRuntimeToJarRelease
 > Task :workspace:bundleLibRuntimeToJarRelease
 > Task :app:extractProguardFiles
-> Task :common:processReleaseJavaRes
 > Task :ai:processReleaseJavaRes
-> Task :material3:processReleaseJavaRes
+> Task :common:processReleaseJavaRes
 > Task :document:processReleaseJavaRes
+> Task :material3:processReleaseJavaRes
 > Task :mediagen:processReleaseJavaRes
 > Task :oauth:processReleaseJavaRes
 > Task :speech:processReleaseJavaRes
 > Task :terminal:processReleaseJavaRes NO-SOURCE
 > Task :ui:processReleaseJavaRes
-> Task :workspace:processReleaseJavaRes
 > Task :web:processReleaseJavaRes
+> Task :workspace:processReleaseJavaRes
+> Task :app:processGithubReleaseMainManifest
+> Task :app:mergeGithubReleaseStartupProfile
 > Task :ai:generateReleaseAssets UP-TO-DATE
 > Task :ai:mergeReleaseAssets
 > Task :app:generateGithubReleaseAssets UP-TO-DATE
 > Task :common:generateReleaseAssets UP-TO-DATE
-> Task :app:mergeGithubReleaseStartupProfile
-> Task :document:generateReleaseAssets UP-TO-DATE
 > Task :common:mergeReleaseAssets
+> Task :document:generateReleaseAssets UP-TO-DATE
 > Task :document:mergeReleaseAssets
-> Task :mediagen:generateReleaseAssets UP-TO-DATE
 > Task :material3:generateReleaseAssets UP-TO-DATE
+> Task :material3:mergeReleaseAssets
+> Task :mediagen:generateReleaseAssets UP-TO-DATE
 > Task :mediagen:mergeReleaseAssets
 > Task :oauth:generateReleaseAssets UP-TO-DATE
-> Task :material3:mergeReleaseAssets
-> Task :search:generateReleaseAssets UP-TO-DATE
 > Task :oauth:mergeReleaseAssets
-> Task :speech:generateReleaseAssets UP-TO-DATE
+> Task :search:generateReleaseAssets UP-TO-DATE
 > Task :search:mergeReleaseAssets
-> Task :terminal:generateReleaseAssets UP-TO-DATE
+> Task :speech:generateReleaseAssets UP-TO-DATE
 > Task :speech:mergeReleaseAssets
+> Task :terminal:generateReleaseAssets UP-TO-DATE
+> Task :terminal:mergeReleaseAssets
 > Task :ui:generateReleaseAssets UP-TO-DATE
 > Task :ui:mergeReleaseAssets
 > Task :web:generateReleaseAssets UP-TO-DATE
-> Task :terminal:mergeReleaseAssets
-> Task :workspace:generateReleaseAssets UP-TO-DATE
 > Task :web:mergeReleaseAssets
+> Task :workspace:generateReleaseAssets UP-TO-DATE
 > Task :workspace:mergeReleaseAssets
+> Task :app:processGithubReleaseManifest
+> Task :app:processGithubReleaseManifestForPackage
 > Task :ai:extractProguardFiles
 > Task :common:createFullJarRelease
 > Task :common:extractProguardFiles
 > Task :app:mergeGithubReleaseAssets
-> Task :common:generateReleaseLintModel
-> Task :common:prepareLintJarForPublish
 > Task :app:compressGithubReleaseAssets
+> Task :common:prepareLintJarForPublish
 > Task :common:checkReleaseAarMetadata
 > Task :common:extractDeepLinksForAarRelease
-> Task :ai:generateReleaseLintVitalModel
-> Task :common:mergeReleaseConsumerProguardFiles
 > Task :common:extractReleaseAnnotations
+> Task :common:mergeReleaseConsumerProguardFiles
+> Task :common:generateReleaseLintModel
+> Task :common:mergeReleaseJavaResource
+> Task :common:syncReleaseLibJars
+> Task :common:bundleReleaseLocalLintAar
 > Task :common:writeReleaseLintModelMetadata
+> Task :ai:generateReleaseLintVitalModel
 > Task :ai:prepareLintJarForPublish
 > Task :ai:createFullJarRelease
 > Task :ai:generateReleaseLintModel
-> Task :common:mergeReleaseJavaResource
 > Task :document:createFullJarRelease
 > Task :document:extractProguardFiles
 > Task :document:generateReleaseLintModel
 > Task :document:prepareLintJarForPublish
 > Task :material3:createFullJarRelease
-> Task :common:syncReleaseLibJars
 > Task :material3:extractProguardFiles
-> Task :common:bundleReleaseLocalLintAar
+> Task :app:mergeGithubReleaseResources
 > Task :material3:generateReleaseLintModel
 > Task :material3:prepareLintJarForPublish
 > Task :mediagen:createFullJarRelease
@@ -221,7 +227,6 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/ai/src/main
 > Task :terminal:prepareLintJarForPublish
 > Task :ui:createFullJarRelease
 > Task :ui:extractProguardFiles
-> Task :app:mergeGithubReleaseResources
 > Task :ui:generateReleaseLintModel
 > Task :ui:prepareLintJarForPublish
 > Task :web:createFullJarRelease
@@ -319,11 +324,12 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/main/java/me/rerere/search/ZhipuSearchService.kt:75:44 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/main/java/me/rerere/search/ZhipuSearchService.kt:95:38 Unnecessary safe call on a non-null receiver of type 'ResponseBody'.
 
+> Task :app:processGithubReleaseResources
 > Task :search:compileReleaseJavaWithJavac NO-SOURCE
 > Task :search:mergeReleaseGeneratedProguardFiles
 > Task :search:exportReleaseConsumerProguardFiles
 > Task :search:bundleLibCompileToJarRelease
-> Task :app:processGithubReleaseResources
+> Task :common:lintVitalAnalyzeRelease
 > Task :search:bundleLibRuntimeToJarRelease
 > Task :search:processReleaseJavaRes
 > Task :search:createFullJarRelease
@@ -332,14 +338,12 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/
 > Task :search:mergeReleaseJavaResource
 > Task :search:syncReleaseLibJars
 > Task :search:bundleReleaseLocalLintAar
-> Task :common:lintVitalAnalyzeRelease
 > Task :document:writeReleaseLintModelMetadata
-> Task :ai:lintVitalAnalyzeRelease
 > Task :document:lintVitalAnalyzeRelease
 > Task :material3:writeReleaseLintModelMetadata
+> Task :ai:lintVitalAnalyzeRelease
 > Task :material3:lintVitalAnalyzeRelease
 > Task :mediagen:writeReleaseLintModelMetadata
-> Task :app:kspGithubReleaseKotlin
 > Task :mediagen:lintVitalAnalyzeRelease
 > Task :oauth:writeReleaseLintModelMetadata
 > Task :oauth:lintVitalAnalyzeRelease
@@ -347,6 +351,7 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/search/src/
 > Task :speech:writeReleaseLintModelMetadata
 > Task :terminal:lintVitalAnalyzeRelease
 > Task :terminal:writeReleaseLintModelMetadata
+> Task :app:kspGithubReleaseKotlin
 > Task :search:lintVitalAnalyzeRelease
 > Task :ui:writeReleaseLintModelMetadata
 > Task :web:lintVitalAnalyzeRelease
@@ -376,7 +381,7 @@ w: Opt-in requirement marker 'androidx.navigation3.runtime.ExperimentalNavigatio
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/github/java/me/rerere/rikkahub/phoneuse/PhoneUseAccessibilityService.kt:116:62 'var isChecked: Boolean' is deprecated. Deprecated in Java.
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/RouteActivity.kt:203:33 This declaration needs opt-in. Its usage should be marked with '@coil3.annotation.ExperimentalCoilApi' or '@OptIn(coil3.annotation.ExperimentalCoilApi::class)'
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/RouteActivity.kt:205:55 This declaration needs opt-in. Its usage should be marked with '@coil3.annotation.ExperimentalCoilApi' or '@OptIn(coil3.annotation.ExperimentalCoilApi::class)'
-w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:182:50 The corresponding parameter in the supertype 'AgentHooks' is named 'messages'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt:190:54 The corresponding parameter in the supertype 'AgentHooks' is named 'messages'. This may cause problems when calling this function with named arguments.
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/datastore/SettingsExt.kt:65:33 Unnecessary safe call on a non-null receiver of type 'Uuid'.
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/db/migrations/MigrationUtils.kt:85:45 Cast is redundant.
 w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/main/java/me/rerere/rikkahub/data/db/migrations/Migration_11_12.kt:74:33 Type argument for reified type parameter 'T' was inferred to the intersection of ['Comparable<*>' & 'Serializable']. Reification of an intersection type results in the common supertype being used. This may lead to subtle issues and an explicit type argument is encouraged. This will become an error in language version 2.6. See https://youtrack.jetbrains.com/issue/KTLC-399.
@@ -436,7 +441,7 @@ w: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/app/src/mai
 
 [Incubating] Problems report is available at: file:///home/runner/work/ai-stack-compat/ai-stack-compat/upstream/build/reports/problems/problems-report.html
 
-BUILD SUCCESSFUL in 9m 31s
+BUILD SUCCESSFUL in 7m 16s
 512 actionable tasks: 512 executed
 Configuration cache entry stored.
 ```
@@ -444,6 +449,6 @@ Configuration cache entry stored.
 ## publish
 
 ```
-https://github.com/thekidwhodoshit/ai-stack-compat/releases/tag/rikkahub/3.3.4-paf00c10d
+https://github.com/thekidwhodoshit/ai-stack-compat/releases/tag/rikkahub/3.3.4-p1f7a6437
 ```
 
