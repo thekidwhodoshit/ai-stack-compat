@@ -44,7 +44,8 @@ newest semver release tag (`nightly`, mainline's own daily build, is excluded), 
 the sub-agent feature set — a `dispatch_subagent` tool that runs jobs in fresh child
 contexts with their own worker models, toolsets and return shapes; assistant-level
 settings for all of it; and full request/response capture on failed provider calls.
-Package: `me.rerere.rikkahub.aistack`, launcher label **AIStack**.
+Package: `dev.aistack` (the upstream code's namespace stays `me.rerere.rikkahub` —
+only the install identity moves), launcher label **AIStack**.
 
 Each feature lands as an anchored, asserted substitution: one that silently stops
 matching must exit non-zero, because a released-but-unpatched APK reads as an upstream
