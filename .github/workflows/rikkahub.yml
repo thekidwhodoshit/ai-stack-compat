@@ -22,7 +22,9 @@ name: rikkahub
 # file to exist and to name the app's package, and this placeholder does both
 # while pointing Firebase at a project that does not exist. Nothing uploads
 # anywhere at build time or run time, and no mainline code is patched to remove
-# the dependency.
+# the dependency. The package named here must match the applicationId the patch
+# script produces - the compat build carries the ".compat" suffix so it
+# installs alongside the official app.
 
 on:
   schedule:
@@ -195,7 +197,7 @@ jobs:
                 "client_info": {
                   "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
                   "android_client_info": {
-                    "package_name": "me.rerere.rikkahub"
+                    "package_name": "me.rerere.rikkahub.compat"
                   }
                 },
                 "oauth_client": [],
@@ -210,7 +212,7 @@ jobs:
             "configuration_version": "1"
           }
           JSON
-            echo "placeholder written; package_name must match applicationId or the google-services plugin fails"
+            echo "placeholder written; package_name must match the patched applicationId (me.rerere.rikkahub.compat) or the google-services plugin fails"
           } > "$RUNNER_TEMP/gservices.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/gservices.log"
@@ -258,7 +260,7 @@ jobs:
             gh release create "$RELEASE" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "RikkaHub $TAG, patch p$PATCH" \
-              --notes "Built from rikkahub/rikkahub at $TAG with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of the patch script and fragments' sha256). Signed with this repository's key - uninstall the official RikkaHub app once before the first install, since the signature differs from the maintainer's. After the first build every later release installs over the last. A new patch id means the next run builds again; the same one means it skips. The google-services.json inside is a placeholder pointing Firebase at a project that does not exist; analytics and crash reports go nowhere."
+              --notes "Built from rikkahub/rikkahub at $TAG with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of the patch script and fragments' sha256). Package: me.rerere.rikkahub.compat - installs alongside the official RikkaHub app, no uninstall needed. Signed with this repository's key. A new patch id means the next run builds again; the same one means it skips. The google-services.json inside is a placeholder pointing Firebase at a project that does not exist; analytics and crash reports go nowhere."
           } > "$RUNNER_TEMP/publish.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/publish.log"
