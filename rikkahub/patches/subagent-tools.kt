@@ -13,6 +13,7 @@ import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.AgentHooks
 import me.rerere.ai.agent.AgentRequest
+import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.runAgent
 import me.rerere.ai.core.InputSchema
@@ -29,14 +30,27 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.ai.util.CompatCapture
+import me.rerere.ai.util.HttpException
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import java.io.File
+import java.io.IOException
 import kotlin.uuid.Uuid
 
 private const val TAG = "SubAgentTools"
 private const val DISPATCH_TOOL_NAME = "dispatch_subagent"
 private val RETURN_SHAPES = setOf("answer", "verbatim", "full")
+
+/**
+ * Child request failure policy: streamed requests keep the connection alive (no idle
+ * gateway timeout), and transient failures - transport drops, 5xx gateways, 429 rate
+ * limits - retry twice with 1s/2s backoff. Permanent errors (400 schema, 401 auth)
+ * burn the retries and then surface with their readable message.
+ */
+private val CHILD_RETRY = RetryPolicy(
+    maxRetries = 2,
+    retryOn = { it is IOException || it is HttpException },
+)
 
 /**
  * The sub-agent dispatch tool (rikkahub/SUBAGENTS.md §5).
@@ -210,14 +224,18 @@ internal fun createSubAgentDispatchTool(
             )
             var final: UIMessage? = null
             var reason: AgentFinishReason? = null
+            // Streamed: chunks keep the connection alive, so gateways cannot time out
+            // an idle non-streaming call (the 504 class). CHILD_RETRY absorbs the
+            // transient rest.
             runAgent(
                 AgentRequest(
                     provider = provider,
                     providerSetting = worker.providerSetting,
                     messages = messages,
                     tools = childTools,
-                    stream = false,
+                    stream = true,
                     maxSteps = assistant.subAgentMaxSteps.coerceIn(1, 256),
+                    retry = CHILD_RETRY,
                 ),
                 object : AgentHooks {
                     override suspend fun prepareStep(stepMessages: List<UIMessage>): StepRequest =
