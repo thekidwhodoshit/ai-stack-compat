@@ -49,6 +49,12 @@ private val RETURN_SHAPES = setOf("answer", "verbatim", "full")
  * dispatching agent (or the operator) can audit exactly what the sub did without the
  * transcript ever entering the parent context.
  *
+ * Tool pools: `grantedPool` is the parent's own tool list; `subOnlyPool` carries the
+ * MCP tools from servers picked as sub-agent-only in assistant settings - those are
+ * NOT declared to the main model, so the dispatch tool's description publishes their
+ * names for granting. The union is the child's grant pool, minus this dispatch tool
+ * itself (depth 1).
+ *
  * Approval model (operator decision 1b, refined by the auto-approve toggle): by default
  * the dispatch call itself is the approval moment - this tool declares
  * needsApproval = { true }, so mainline's existing approval UI asks once per dispatch,
@@ -67,6 +73,7 @@ internal fun createSubAgentDispatchTool(
     assistant: Assistant,
     model: Model,
     grantedPool: List<Tool>,
+    subOnlyPool: List<Tool>,
 ): Tool {
     // One-time: route failed-request captures to a file the operator can pull.
     // Release builds deliberately log neither request nor response bodies, so a
@@ -74,15 +81,26 @@ internal fun createSubAgentDispatchTool(
     if (CompatCapture.directory == null) {
         CompatCapture.directory = SubAgentSupport.captureDirectory()
     }
+    val subOnlyNames = subOnlyPool.map { it.name }
     return Tool(
         name = DISPATCH_TOOL_NAME,
-        description = """
-            Dispatch a sub-agent to do ONE job in a fresh context. Its tool results and
-            iterations never enter this conversation; only the sub's final report returns.
-            Use it when a task will pull large tool output - reading big files, many tool
-            calls, write + test + fix loops. Do small things yourself instead; the dispatch
-            overhead is larger than the work for tiny tasks.
-        """.trimIndent(),
+        description = buildString {
+            append(
+                """
+                Dispatch a sub-agent to do ONE job in a fresh context. Its tool results and
+                iterations never enter this conversation; only the sub's final report returns.
+                Use it when a task will pull large tool output - reading big files, many tool
+                calls, write + test + fix loops. Do small things yourself instead; the dispatch
+                overhead is larger than the work for tiny tasks.
+                """.trimIndent()
+            )
+            if (subOnlyNames.isNotEmpty()) {
+                appendLine()
+                appendLine()
+                append("Sub-agent-only tools you can grant (name them in `tools`): ")
+                append(subOnlyNames.joinToString(", "))
+            }
+        },
         parameters = {
             // Built flat on purpose: each property is its own single-receiver builder, so no
             // lambda ever has two JSON builders in scope (this project compiles that as an
@@ -128,9 +146,10 @@ internal fun createSubAgentDispatchTool(
                             )
                             put(
                                 "description",
-                                "Exact tool names (from your own tool list) the sub may use. Omit to " +
-                                    "grant all of them except this dispatch tool. Keep it narrow: the " +
-                                    "toolset is the sub's permission boundary and its every-step cost.",
+                                "Exact tool names (from your own tool list, plus any sub-agent-only " +
+                                    "tools named in this description) the sub may use. Omit to grant all " +
+                                    "of them except this dispatch tool. Keep it narrow: the toolset is " +
+                                    "the sub's permission boundary and its every-step cost.",
                             )
                         },
                     )
@@ -166,7 +185,7 @@ internal fun createSubAgentDispatchTool(
                 ?.toSet()
                 .orEmpty()
 
-            val childTools = grantedPool
+            val childTools = (grantedPool + subOnlyPool)
                 .filter { it.name != DISPATCH_TOOL_NAME }
                 .filter { requested.isEmpty() || it.name in requested }
                 .map { it.copy(needsApproval = { false }) }
