@@ -6,16 +6,17 @@
 #   1. New file app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt
 #      (from patches/subagent-tools.kt): the dispatch_subagent tool. A dispatch runs a
 #      fresh AgentLoop in a child context - system prompt + brief, its own toolset, its
-#      own worker model - and only the child's final message returns, shaped by the
-#      dispatch's `return` parameter (answer / verbatim / full). The full child
-#      transcript is parked under /tool_outputs/ and its path is reported. Approval
-#      model (operator decision 1b): the dispatch call itself is the approval moment -
-#      the tool declares needsApproval = { true }, so mainline's existing approval UI
-#      asks once per dispatch with the brief and granted tool list visible in the call's
-#      input, and inside the child every granted tool runs auto-approved. Worker model
-#      resolution: dispatch argument > assistant's configured worker > fail; never a
-#      silent fallback to the parent's model. Depth 1 (decision 3): the child never
-#      sees the dispatch tool, so it cannot spawn subs. Creating the tool also arms
+#      own worker model, its own reasoning level and step budget - and only the child's
+#      final message returns, shaped by the dispatch's `return` parameter
+#      (answer / verbatim / full). The full child transcript is parked under
+#      /tool_outputs/ and its path is reported. Approval model (operator decision 1b):
+#      the dispatch call itself is the approval moment - the tool declares
+#      needsApproval = { true }, so mainline's existing approval UI asks once per
+#      dispatch with the brief and granted tool list visible in the call's input, and
+#      inside the child every granted tool runs auto-approved. Worker model resolution:
+#      dispatch argument > assistant's configured worker > fail; never a silent
+#      fallback to the parent's model. Depth 1 (decision 3): the child never sees the
+#      dispatch tool, so it cannot spawn subs. Creating the tool also arms
 #      CompatCapture (edit 4) with the app's external files dir.
 #
 #   2. ChatToolFactory.createTools registers the dispatch tool at the end of the
@@ -44,14 +45,19 @@
 #      subAgentEnabled (kill switch), subAgentWorkerModelId (per-assistant preferred
 #      worker - allowed by decision 2, never a silent global default), subAgentReturn
 #      (default return shape), subAgentSystemPrompt (optional full replacement of the
-#      built-in playbook). Serializable with defaults, so existing settings decode.
+#      built-in playbook), subAgentReasoning (worker thinking level - a flash worker
+#      with reasoning off is the cheap path), subAgentMaxSteps (per-dispatch step
+#      budget, clamped 1..256). Serializable with defaults, so existing settings
+#      decode.
 #
 #   7. Assistant Basic page gains the Sub Agent card. Two structural rules learned
 #      from the first red build: CardGroup's content lambda is a non-composable
 #      builder - composable calls (rememberModelListState, ModelListSheet) must be
 #      hoisted OUT of it into the Column body - and the kill switch must be visible
 #      while OFF, so the switch lives in its own always-present CardGroup and the
-#      rest appears under it once enabled.
+#      rest appears under it once enabled. The worker thinking control reuses
+#      mainline's ReasoningButton; the step field copies the commit-on-blur numeric
+#      pattern of contextMessageLimit.
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -272,14 +278,11 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
-old = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
+old = """    val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
 )"""
-new = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
-    // compat: sub-agent (rikkahub/SUBAGENTS.md, rikkahub/V2-BACKLOG.md)
-    val subAgentEnabled: Boolean = false, // registers the dispatch_subagent tool for this assistant
-    val subAgentWorkerModelId: Uuid? = null, // preferred worker; null = dispatch must name a model
-    val subAgentReturn: String = "answer", // default return shape: answer | verbatim | full
-    val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
+new = """    val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
+    val subAgentReasoning: ReasoningLevel = ReasoningLevel.AUTO, // worker thinking level
+    val subAgentMaxSteps: Int = 64, // per-dispatch step budget for the child loop
 )"""
 
 if src.count(old) != 1:
@@ -290,10 +293,12 @@ PY
 
 # 7. Assistant Basic page: the Sub Agent card. The kill switch lives in its own
 #    always-present CardGroup (it must be toggleable while OFF); the worker picker,
-#    return shape, and prompt override appear in a second CardGroup once enabled.
-#    rememberModelListState and ModelListSheet are hoisted into the Column body -
-#    CardGroup's content lambda is a non-composable builder, and composable calls
-#    inside it are a compile error (found by the first red build).
+#    thinking level, step budget, return shape, and prompt override appear in a second
+#    CardGroup once enabled. rememberModelListState and ModelListSheet are hoisted
+#    into the Column body - CardGroup's content lambda is a non-composable builder,
+#    and composable calls inside it are a compile error (found by the first red
+#    build). ReasoningButton and the commit-on-blur numeric pattern are mainline's
+#    own, copied from this same file.
 python3 - "$basic_page" <<'PY'
 import pathlib
 import sys
@@ -348,6 +353,71 @@ new = """                        valueRange = 0f..1f,
                         onClick = { workerListState.open() },
                     )
                 }
+                item(
+                    headlineContent = { Text("Worker thinking") },
+                    trailingContent = {
+                        ReasoningButton(
+                            reasoningLevel = assistant.subAgentReasoning,
+                            onUpdateReasoningLevel = { level ->
+                                onUpdate(assistant.copy(subAgentReasoning = level))
+                            }
+                        )
+                    },
+                )
+                formItem(
+                    headlineContent = { Text("Max steps") },
+                    supportingContent = { Text("Upper bound on the sub's model turns per dispatch.") },
+                ) {
+                    var maxStepsInput by remember(
+                        assistant.id,
+                        assistant.subAgentMaxSteps
+                    ) {
+                        mutableStateOf(assistant.subAgentMaxSteps.toString())
+                    }
+                    var maxStepsFocused by remember(assistant.id) {
+                        mutableStateOf(false)
+                    }
+                    val focusManager = LocalFocusManager.current
+
+                    fun commitMaxSteps() {
+                        val value = maxStepsInput.toIntOrNull()
+                        if (value == null) {
+                            maxStepsInput = assistant.subAgentMaxSteps.toString()
+                            return
+                        }
+                        maxStepsInput = value.toString()
+                        if (value > 0 && value != assistant.subAgentMaxSteps) {
+                            onUpdate(assistant.copy(subAgentMaxSteps = value))
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = maxStepsInput,
+                        onValueChange = { input ->
+                            if (input.all(Char::isDigit) &&
+                                (input.isEmpty() || input.toIntOrNull() != null)
+                            ) {
+                                maxStepsInput = input
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (maxStepsFocused && !focusState.isFocused) {
+                                    commitMaxSteps()
+                                }
+                                maxStepsFocused = focusState.isFocused
+                            },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { focusManager.clearFocus() }
+                        ),
+                        singleLine = true,
+                    )
+                }
                 formItem(
                     headlineContent = { Text("Default return shape") },
                 ) {
@@ -392,6 +462,10 @@ grep -q 'needsApproval = { true }' "$target" \
   || fail "dispatch approval gate NOT set"
 grep -q 'assistant.subAgentWorkerModelId' "$target" \
   || fail "configured worker resolution NOT applied"
+grep -q 'reasoningLevel = assistant.subAgentReasoning' "$target" \
+  || fail "worker reasoning NOT applied"
+grep -q 'assistant.subAgentMaxSteps' "$target" \
+  || fail "step budget NOT applied"
 grep -q 'applicationIdSuffix = ".compat"' "$build_file" \
   || fail "application id suffix NOT applied"
 grep -q 'object CompatCapture' "$requestlog" \
@@ -404,8 +478,12 @@ grep -q 'android:label="RikkaHub Compat"' "$manifest" \
   || fail "app label NOT applied"
 grep -q 'val subAgentEnabled: Boolean = false' "$assistant_model" \
   || fail "Assistant fields NOT applied"
+grep -q 'val subAgentReasoning: ReasoningLevel' "$assistant_model" \
+  || fail "Assistant reasoning field NOT applied"
 grep -q 'headlineContent = { Text("Sub Agent") }' "$basic_page" \
   || fail "Sub Agent card NOT applied"
+grep -q 'headlineContent = { Text("Worker thinking") }' "$basic_page" \
+  || fail "Worker thinking control NOT applied"
 grep -q 'if (assistant.subAgentEnabled) {' "$basic_page" \
   || fail "Sub Agent conditional section NOT applied"
 
