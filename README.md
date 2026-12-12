@@ -30,7 +30,6 @@ uninstalled.
 .github/workflows/
   searchmob.yml        patched SearchMob APK, daily
   aistack.yml          patched mainline RikkaHub APK (AIStack), daily
-  seed-keystore.yml    one-off: generates the shared signing key
 searchmob/
   apply-compat.sh
 rikkahub/
@@ -57,6 +56,13 @@ Each feature lands as an anchored, asserted substitution: one that silently stop
 matching must exit non-zero, because a released-but-unpatched APK reads as an upstream
 bug rather than as a patch that did not apply.
 
+The checkout is pinned to the **commit** the release tag points at, not the tag
+itself — tags are mutable, and a deleted or force-pushed upstream tag would otherwise
+leave a release whose corresponding source reference dangles. Every release also
+attaches the **complete patched source tree** the APK was built from, so the AGPL
+corresponding source travels with the binary no matter what upstream does to its
+history.
+
 Build steps follow mainline's own daily-build workflow: JetBrains JDK 21, pnpm 11 +
 Node 22, the web-ui dependencies installed before Gradle, then
 `assembleGithubRelease` — the `github` flavor; the `play` flavor is the maintainer's
@@ -69,10 +75,10 @@ nothing uploads anywhere at build time or run time, and no mainline code is patc
 remove the dependency.
 
 `aistack.yml` runs daily and on `workflow_dispatch`; a push does not trigger it. It
-publishes the universal APK, this build's own R8 `mapping.txt`, and `SHA256SUMS` as a
-release tagged `aistack/<upstream tag>-p<8 hex>`, where the hash covers the patch
-script and its fragments: a fixed patch is skipped forever, an edited patch rebuilds,
-and an unpatched build is never mistaken for a patched one.
+publishes the universal APK, this build's own R8 `mapping.txt`, `SHA256SUMS`, and the
+patched source archive as a release tagged `aistack/<upstream tag>-p<8 hex>`, where
+the hash covers the patch script and its fragments: a fixed patch is skipped forever,
+an edited patch rebuilds, and an unpatched build is never mistaken for a patched one.
 
 ### Installing
 
@@ -125,13 +131,34 @@ nothing else.
 
 | Secret | Value |
 | --- | --- |
-| `SIGNING_KEYSTORE_B64` | `seed-keystore` output, base64 |
+| `SIGNING_KEYSTORE_B64` | generated locally, base64 (below) |
 | `SIGNING_KEYSTORE_PASSWORD` | `android` |
 | `SIGNING_KEY_ALIAS` | `androiddebugkey` |
 | `SIGNING_KEY_PASSWORD` | `android` |
 
 Both workflows read those four and nothing else. A later release installs over the previous
 one only if both were signed with the same key.
+
+### Generating the keystore
+
+Do it **locally**, never in CI. This repository is public: a key generated inside a
+GitHub Actions run lands in the run's log and artifacts, which anyone can download —
+GitHub masks *secrets*, not freshly generated output. On any machine with a JDK:
+
+    keytool -genkeypair -v \
+      -keystore release.keystore \
+      -storetype PKCS12 \
+      -alias androiddebugkey \
+      -storepass android \
+      -keypass android \
+      -keyalg RSA -keysize 2048 -validity 10000 \
+      -dname "CN=Android Debug,O=Android,C=US"
+
+    base64 -w0 release.keystore    # <- the value for SIGNING_KEYSTORE_B64
+
+Delete the local file once the secret is set. If a key was ever generated in a CI run
+on this public repository, treat it as compromised: generate a fresh one, update the
+secret, and reinstall the apps it signed.
 
 ## Licence
 
