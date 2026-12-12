@@ -46,9 +46,12 @@
 #      (default return shape), subAgentSystemPrompt (optional full replacement of the
 #      built-in playbook). Serializable with defaults, so existing settings decode.
 #
-#   7. Assistant Basic page gains the Sub Agent card: the kill switch, a worker-model
-#      picker reusing mainline's ModelField/ModelListSheet, a return-shape Select, and
-#      a system-prompt override field. Visible only while the switch is on.
+#   7. Assistant Basic page gains the Sub Agent card. Two structural rules learned
+#      from the first red build: CardGroup's content lambda is a non-composable
+#      builder - composable calls (rememberModelListState, ModelListSheet) must be
+#      hoisted OUT of it into the Column body - and the kill switch must be visible
+#      while OFF, so the switch lives in its own always-present CardGroup and the
+#      rest appears under it once enabled.
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -285,9 +288,12 @@ path.write_text(src.replace(old, new, 1))
 print("settings", path)
 PY
 
-# 7. Assistant Basic page: the Sub Agent card, after the last existing CardGroup.
-#    Anchored on the opacity slider's unique tail; only mainline's proven components
-#    are used (CardGroup/formItem/switchItem, ModelField/ModelListSheet, Select).
+# 7. Assistant Basic page: the Sub Agent card. The kill switch lives in its own
+#    always-present CardGroup (it must be toggleable while OFF); the worker picker,
+#    return shape, and prompt override appear in a second CardGroup once enabled.
+#    rememberModelListState and ModelListSheet are hoisted into the Column body -
+#    CardGroup's content lambda is a non-composable builder, and composable calls
+#    inside it are a compile error (found by the first red build).
 python3 - "$basic_page" <<'PY'
 import pathlib
 import sys
@@ -319,16 +325,20 @@ new = """                        valueRange = 0f..1f,
                 supportingContent = { Text("Adds the dispatch_subagent tool. Every dispatch asks for approval and shows its brief and granted tools.") },
                 headlineContent = { Text("Sub Agent") },
             )
-            if (assistant.subAgentEnabled) {
-                val workerListState = rememberModelListState(
-                    modelId = assistant.subAgentWorkerModelId,
-                    providers = providers,
-                    type = ModelType.CHAT,
-                )
-                ModelListSheet(
-                    state = workerListState,
-                    onSelect = { onUpdate(assistant.copy(subAgentWorkerModelId = it.id)) },
-                )
+        }
+
+        if (assistant.subAgentEnabled) {
+            val workerListState = rememberModelListState(
+                modelId = assistant.subAgentWorkerModelId,
+                providers = providers,
+                type = ModelType.CHAT,
+            )
+            ModelListSheet(
+                state = workerListState,
+                onSelect = { onUpdate(assistant.copy(subAgentWorkerModelId = it.id)) },
+            )
+
+            CardGroup {
                 formItem(
                     headlineContent = { Text("Worker model") },
                     supportingContent = { Text("Default for dispatches that don't name one. Without this, every dispatch must name a model.") },
@@ -396,6 +406,8 @@ grep -q 'val subAgentEnabled: Boolean = false' "$assistant_model" \
   || fail "Assistant fields NOT applied"
 grep -q 'headlineContent = { Text("Sub Agent") }' "$basic_page" \
   || fail "Sub Agent card NOT applied"
+grep -q 'if (assistant.subAgentEnabled) {' "$basic_page" \
+  || fail "Sub Agent conditional section NOT applied"
 
 # Surface the new file in the diff stat (it is untracked otherwise).
 git -C "$root" add -N "$target" 2>/dev/null || true
