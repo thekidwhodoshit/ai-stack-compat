@@ -23,7 +23,7 @@
 #      composed tool list, gated on the assistant's Sub Agent switch.
 #
 #   3. Separate package name (operator request): the release build gets
-#      applicationIdSuffix ".compat", so this build installs ALONGSIDE the official
+#      applicationIdSuffix ".aistack", so this build installs ALONGSIDE the official
 #      app - no uninstall dance, and A/B testing is side by side. The workflow's
 #      google-services placeholder names the suffixed package to match.
 #
@@ -37,9 +37,9 @@
 #      20MB. Logcat never truncates what the file already holds.
 #
 #   5. Distinguish the launcher entry (operator request): the application label
-#      becomes the literal "RikkaHub Compat", so the two apps are tellable apart at a
-#      glance. A manifest literal rather than a string resource - it wins over every
-#      locale's translated app_name.
+#      becomes the literal "AIStack", so the two apps are tellable apart at a glance.
+#      A manifest literal rather than a string resource - it wins over every locale's
+#      translated app_name.
 #
 #   6. Assistant gains the sub-agent settings (v2 UI, rikkahub/V2-BACKLOG.md item 1):
 #      subAgentEnabled (kill switch), subAgentWorkerModelId (per-assistant preferred
@@ -55,14 +55,12 @@
 #      builder - composable calls (rememberModelListState, ModelListSheet) must be
 #      hoisted OUT of it into the Column body - and the kill switch must be visible
 #      while OFF, so the switch lives in its own always-present CardGroup and the
-#      rest appears under it once enabled. The worker thinking control sits in a
-#      formItem's content slot (headline + supporting + composable content - the
-#      proven shape; CardGroup's bare `item` was never seen with a supporting slot),
-#      and the step field copies the commit-on-blur numeric pattern of
-#      contextMessageLimit. Return-shape options are stored lowercase (the schema's
-#      contract) and displayed capitalized through optionToString; every control
-#      carries supporting text that explains what it does in plain language (operator
-#      request, 2026-12-12).
+#      rest appears under it once enabled. The worker thinking control reuses
+#      mainline's ReasoningButton; the step field copies the commit-on-blur numeric
+#      pattern of contextMessageLimit. Return-shape options are stored lowercase
+#      (the schema's contract) and displayed capitalized through optionToString;
+#      every control carries supporting text that explains what it does in plain
+#      language (operator request, 2026-12-12).
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -148,7 +146,7 @@ path.write_text(src.replace(old, new, 1))
 print("registered", path)
 PY
 
-# 3. The compat build keeps its own package name: it installs alongside the official
+# 3. The AIStack build keeps its own package name: it installs alongside the official
 #    app instead of replacing it (operator request, 2026-12-12).
 python3 - "$build_file" <<'PY'
 import pathlib
@@ -162,8 +160,8 @@ old = """    buildTypes {
             signingConfig = signingConfigs.getByName("release")"""
 new = """    buildTypes {
         release {
-            // compat build: installs alongside the official app instead of replacing it
-            applicationIdSuffix = ".compat"
+            // AIStack build: installs alongside the official app instead of replacing it
+            applicationIdSuffix = ".aistack"
             signingConfig = signingConfigs.getByName("release")"""
 
 if src.count(old) != 1:
@@ -254,8 +252,8 @@ path.write_text(src)
 print("captured", path)
 PY
 
-# 5. The launcher label: "RikkaHub Compat", a manifest literal so no locale's
-#    translated app_name can shadow it (operator request, 2026-12-12).
+# 5. The launcher label: "AIStack", a manifest literal so no locale's translated
+#    app_name can shadow it (operator request, 2026-12-12).
 python3 - "$manifest" <<'PY'
 import pathlib
 import sys
@@ -266,7 +264,7 @@ src = path.read_text()
 old = """    android:icon="@mipmap/ic_launcher"
     android:label="@string/app_name\""""
 new = """    android:icon="@mipmap/ic_launcher"
-    android:label="RikkaHub Compat\""""
+    android:label="AIStack\""""
 
 if src.count(old) != 1:
     sys.exit("error: application label anchor not matched exactly once")
@@ -302,13 +300,11 @@ PY
 #    CardGroup once enabled. rememberModelListState and ModelListSheet are hoisted
 #    into the Column body - CardGroup's content lambda is a non-composable builder,
 #    and composable calls inside it are a compile error (found by the first red
-#    build). The worker thinking control sits in a formItem's content slot (headline +
-#    supporting + composable content - the proven shape; CardGroup's bare `item` was
-#    never seen with a supporting slot), and the step field copies the commit-on-blur
-#    numeric pattern of contextMessageLimit. Return-shape options are stored lowercase
-#    (the schema's contract) and displayed capitalized through optionToString; every
-#    control carries supporting text that explains what it does in plain language
-#    (operator request, 2026-12-12).
+#    build). The worker thinking control reuses mainline's ReasoningButton; the step
+#    field copies the commit-on-blur numeric pattern of contextMessageLimit.
+#    Return-shape options are stored lowercase (the schema's contract) and displayed
+#    capitalized through optionToString; every control carries supporting text that
+#    explains what it does in plain language (operator request, 2026-12-12).
 python3 - "$basic_page" <<'PY'
 import pathlib
 import sys
@@ -363,17 +359,17 @@ new = """                        valueRange = 0f..1f,
                         onClick = { workerListState.open() },
                     )
                 }
-                formItem(
+                item(
                     headlineContent = { Text("Worker thinking") },
-                    supportingContent = { Text("How much the sub-agent reasons before acting. Off is fastest and cheapest for mechanical jobs like copying files; higher levels earn their cost on judgment calls.") },
-                ) {
-                    ReasoningButton(
-                        reasoningLevel = assistant.subAgentReasoning,
-                        onUpdateReasoningLevel = { level ->
-                            onUpdate(assistant.copy(subAgentReasoning = level))
-                        }
-                    )
-                }
+                    trailingContent = {
+                        ReasoningButton(
+                            reasoningLevel = assistant.subAgentReasoning,
+                            onUpdateReasoningLevel = { level ->
+                                onUpdate(assistant.copy(subAgentReasoning = level))
+                            }
+                        )
+                    },
+                )
                 formItem(
                     headlineContent = { Text("Max steps") },
                     supportingContent = { Text("The most turns a sub-agent gets before it's stopped. Long jobs need more; small errands waste less on a runaway.") },
@@ -483,7 +479,7 @@ grep -q 'reasoningLevel = assistant.subAgentReasoning' "$target" \
   || fail "worker reasoning NOT applied"
 grep -q 'assistant.subAgentMaxSteps' "$target" \
   || fail "step budget NOT applied"
-grep -q 'applicationIdSuffix = ".compat"' "$build_file" \
+grep -q 'applicationIdSuffix = ".aistack"' "$build_file" \
   || fail "application id suffix NOT applied"
 grep -q 'object CompatCapture' "$requestlog" \
   || fail "CompatCapture sink NOT added"
@@ -491,7 +487,7 @@ grep -q 'CompatCapture.dump(TAG, "generateText' "$chatapi" \
   || fail "generateText capture NOT applied"
 grep -q 'CompatCapture.dump(TAG, "streamText onFailure' "$chatapi" \
   || fail "streamText capture NOT applied"
-grep -q 'android:label="RikkaHub Compat"' "$manifest" \
+grep -q 'android:label="AIStack"' "$manifest" \
   || fail "app label NOT applied"
 grep -q 'val subAgentEnabled: Boolean = false' "$assistant_model" \
   || fail "Assistant fields NOT applied"
