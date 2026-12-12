@@ -1,11 +1,5 @@
 # AIStack
 
-> **This repo is built with AI.** The patch scripts and Kotlin fragments here were
-> authored by an AI assistant working with the operator, and every APK it
-> produces is an AI application — an LLM client with a sub-agent delegation system.
-> Nothing ships blind: each patch is asserted at build time, and every release is
-> published alongside the exact script that made it.
-
 A release factory, not an app — no code of its own. GitHub Actions patches two upstream
 Android apps daily and publishes signed APKs as releases. One directory per upstream,
 holding that upstream's patch, and that patch is the complete record of the
