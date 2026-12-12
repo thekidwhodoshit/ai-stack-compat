@@ -1,43 +1,54 @@
-# ai-stack-compat
+# AIStack
 
-Patched builds of the apps in this stack, published as releases. Nothing runs here but
-GitHub Actions; there is no code of its own. One directory per upstream, holding that
-upstream's patch, and that patch is the complete record of the modification.
+A release factory, not an app — no code of its own. GitHub Actions patches two upstream
+Android apps daily and publishes signed APKs as releases. One directory per upstream,
+holding that upstream's patch, and that patch is the complete record of the
+modification.
 
 | Upstream | Directory | Release tag | Why |
 | --- | --- | --- | --- |
-| [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub) | `rikkahub/` | `rikkahub/<upstream tag>-p<hash>` | mainline plus the sub-agent feature set; the design record is `rikkahub/SUBAGENTS.md` |
+| [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub) | `rikkahub/` | `aistack/<upstream tag>-p<hash>` | mainline rikkahub with the sub-agent feature set; the design record is `rikkahub/SUBAGENTS.md` |
 | [FlintWave/SearchMob](https://github.com/FlintWave/SearchMob) | `searchmob/` | `v*` | RikkaHub's SearXNG client needs `content`, SearchMob sends `snippet` |
 
 A previous line patched the Moxw Agent fork (`wuyhong715/rikkahub-agent-pure` at its
 `-moxw` tags) with six bug fixes. It was retired on 2026-12-12 when work moved to
-mainline RikkaHub, which has none of the bugs those fixes addressed. Its releases remain
-published as history.
+mainline RikkaHub, which has none of the bugs those fixes addressed. Its releases
+remain published as history.
+
+The AIStack name also dates from 2026-12-12: earlier same-day builds shipped as
+"RikkaHub Compat" (package `me.rerere.rikkahub.compat`). That package is a separate app
+from the current one — once you've set up AIStack, the old Compat install can be
+uninstalled.
 
 ```
 .github/workflows/
   searchmob.yml        patched SearchMob APK, daily
-  rikkahub.yml         patched mainline RikkaHub APK, daily
+  aistack.yml          patched mainline RikkaHub APK (AIStack), daily
   seed-keystore.yml    one-off: generates the shared signing key
 searchmob/
   apply-compat.sh
 rikkahub/
-  apply-compat.sh      vehicle: asserts mainline, applies no edits yet
+  apply-compat.sh      the asserted patch set (sub-agent, package, capture, label, UI)
   SUBAGENTS.md         the design record for what lands here
+  V2-BACKLOG.md        agreed-but-not-built work
+  patches/             Kotlin fragments the script splices in
 ```
 
 ---
 
-## RikkaHub, mainline line
+## AIStack, the mainline line
 
 The build is mainline [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub) at the
 newest semver release tag (`nightly`, mainline's own daily build, is excluded), with
-`rikkahub/apply-compat.sh` applied. Today the script is the vehicle and applies **no
-edits**: it only asserts the checkout really is mainline — the fork lines differ in every
-marker it checks — so a wrong ref or a renamed file fails the build instead of shipping
-silently. Each feature lands later as an anchored, asserted substitution: one that
-silently stops matching must exit non-zero, because a released-but-unpatched APK reads as
-an upstream bug rather than as a patch that did not apply.
+`rikkahub/apply-compat.sh` applied. The result is **AIStack**: mainline rikkahub plus
+the sub-agent feature set — a `dispatch_subagent` tool that runs jobs in fresh child
+contexts with their own worker models, toolsets and return shapes; assistant-level
+settings for all of it; and full request/response capture on failed provider calls.
+Package: `me.rerere.rikkahub.aistack`, launcher label **AIStack**.
+
+Each feature lands as an anchored, asserted substitution: one that silently stops
+matching must exit non-zero, because a released-but-unpatched APK reads as an upstream
+bug rather than as a patch that did not apply.
 
 Build steps follow mainline's own daily-build workflow: JetBrains JDK 21, pnpm 11 +
 Node 22, the web-ui dependencies installed before Gradle, then
@@ -46,21 +57,24 @@ Play AAB. Mainline builds no native code, so there is no ccache stage.
 
 The upstream maintainer's google-services.json is not public. The workflow generates a
 placeholder so the google-services / crashlytics Gradle plugins accept the build: it
-names the right package and points Firebase at a project that does not exist, so nothing
-uploads anywhere at build time or run time, and no mainline code is patched to remove the
-dependency.
+names the right package and points Firebase at a project that does not exist, so
+nothing uploads anywhere at build time or run time, and no mainline code is patched to
+remove the dependency.
 
-`rikkahub.yml` runs daily and on `workflow_dispatch`; a push does not trigger it. It
+`aistack.yml` runs daily and on `workflow_dispatch`; a push does not trigger it. It
 publishes the universal APK, this build's own R8 `mapping.txt`, and `SHA256SUMS` as a
-release tagged `rikkahub/<upstream tag>-p<8 hex>`, where the hash covers the patch script
-and its fragments: a fixed patch is skipped forever, an edited patch rebuilds, and an
-unpatched build is never mistaken for a patched one.
+release tagged `aistack/<upstream tag>-p<8 hex>`, where the hash covers the patch
+script and its fragments: a fixed patch is skipped forever, an edited patch rebuilds,
+and an unpatched build is never mistaken for a patched one.
 
 ### Installing
 
-Uninstall the official RikkaHub app once. This APK is signed with this repository's key,
-not the maintainer's, so Android will not replace the installed copy in place. After the
-first build every later release installs over the last.
+The APK installs **alongside** the official RikkaHub app — different package, different
+data, no uninstall needed. It is signed with this repository's key, not the
+maintainer's. After the first build every later release installs over the last. If you
+still carry one of the same-day "RikkaHub Compat" installs
+(`me.rerere.rikkahub.compat`), that is a third, separate app: set AIStack up, then
+uninstall it.
 
 ### Caveat
 
