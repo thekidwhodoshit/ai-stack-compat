@@ -55,12 +55,14 @@
 #      builder - composable calls (rememberModelListState, ModelListSheet) must be
 #      hoisted OUT of it into the Column body - and the kill switch must be visible
 #      while OFF, so the switch lives in its own always-present CardGroup and the
-#      rest appears under it once enabled. The worker thinking control reuses
-#      mainline's ReasoningButton; the step field copies the commit-on-blur numeric
-#      pattern of contextMessageLimit. Return-shape options are stored lowercase
-#      (the schema's contract) and displayed capitalized through optionToString;
-#      every control carries supporting text that explains what it does in plain
-#      language (operator request, 2026-12-12).
+#      rest appears under it once enabled. The worker thinking control sits in a
+#      formItem's content slot (headline + supporting + composable content - the
+#      proven shape; CardGroup's bare `item` was never seen with a supporting slot),
+#      and the step field copies the commit-on-blur numeric pattern of
+#      contextMessageLimit. Return-shape options are stored lowercase (the schema's
+#      contract) and displayed capitalized through optionToString; every control
+#      carries supporting text that explains what it does in plain language (operator
+#      request, 2026-12-12).
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -300,9 +302,11 @@ PY
 #    CardGroup once enabled. rememberModelListState and ModelListSheet are hoisted
 #    into the Column body - CardGroup's content lambda is a non-composable builder,
 #    and composable calls inside it are a compile error (found by the first red
-#    build). ReasoningButton and the commit-on-blur numeric pattern are mainline's
-#    own, copied from this same file. Return-shape options are stored lowercase (the
-#    schema's contract) and displayed capitalized through optionToString; every
+#    build). The worker thinking control sits in a formItem's content slot (headline +
+#    supporting + composable content - the proven shape; CardGroup's bare `item` was
+#    never seen with a supporting slot), and the step field copies the commit-on-blur
+#    numeric pattern of contextMessageLimit. Return-shape options are stored lowercase
+#    (the schema's contract) and displayed capitalized through optionToString; every
 #    control carries supporting text that explains what it does in plain language
 #    (operator request, 2026-12-12).
 python3 - "$basic_page" <<'PY'
@@ -359,18 +363,17 @@ new = """                        valueRange = 0f..1f,
                         onClick = { workerListState.open() },
                     )
                 }
-                item(
+                formItem(
                     headlineContent = { Text("Worker thinking") },
                     supportingContent = { Text("How much the sub-agent reasons before acting. Off is fastest and cheapest for mechanical jobs like copying files; higher levels earn their cost on judgment calls.") },
-                    trailingContent = {
-                        ReasoningButton(
-                            reasoningLevel = assistant.subAgentReasoning,
-                            onUpdateReasoningLevel = { level ->
-                                onUpdate(assistant.copy(subAgentReasoning = level))
-                            }
-                        )
-                    },
-                )
+                ) {
+                    ReasoningButton(
+                        reasoningLevel = assistant.subAgentReasoning,
+                        onUpdateReasoningLevel = { level ->
+                            onUpdate(assistant.copy(subAgentReasoning = level))
+                        }
+                    )
+                }
                 formItem(
                     headlineContent = { Text("Max steps") },
                     supportingContent = { Text("The most turns a sub-agent gets before it's stopped. Long jobs need more; small errands waste less on a runaway.") },
