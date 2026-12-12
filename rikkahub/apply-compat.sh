@@ -36,6 +36,11 @@
 #      dispatch tool armed (app external files dir, pullable by termux), rotated at
 #      20MB. Logcat never truncates what the file already holds.
 #
+#   5. Distinguish the launcher entry (operator request): the application label
+#      becomes the literal "RikkaHub Compat", so the two apps are tellable apart at a
+#      glance. A manifest literal rather than a string resource - it wins over every
+#      locale's translated app_name.
+#
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
 # bug; instead this script exits non-zero and the build fails.
@@ -47,6 +52,7 @@ root="${1:-.}"
 here="$(cd "$(dirname "$0")" && pwd)"
 factory="$root/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt"
 build_file="$root/app/build.gradle.kts"
+manifest="$root/app/src/main/AndroidManifest.xml"
 requestlog="$root/ai/src/main/java/me/rerere/ai/util/RequestLog.kt"
 chatapi="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt"
 fragment="$here/patches/subagent-tools.kt"
@@ -57,6 +63,7 @@ fail() { echo "::error::$*"; exit 1; }
 # Mainline markers: the fork lines differ in every one of these, so a wrong ref or a
 # renamed marker file fails here instead of producing a mis-built APK.
 [ -f "$build_file" ] || fail "missing $build_file"
+[ -f "$manifest" ] || fail "missing $manifest"
 [ -f "$root/ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt" ] || fail "missing mainline AgentLoop"
 [ -f "$root/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt" ] || fail "missing mainline RikkaHubApp"
 grep -q 'applicationId = "me.rerere.rikkahub"' "$build_file" \
@@ -222,6 +229,26 @@ path.write_text(src)
 print("captured", path)
 PY
 
+# 5. The launcher label: "RikkaHub Compat", a manifest literal so no locale's
+#    translated app_name can shadow it (operator request, 2026-12-12).
+python3 - "$manifest" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+old = """    android:icon="@mipmap/ic_launcher"
+    android:label="@string/app_name\""""
+new = """    android:icon="@mipmap/ic_launcher"
+    android:label="RikkaHub Compat\""""
+
+if src.count(old) != 1:
+    sys.exit("error: application label anchor not matched exactly once")
+path.write_text(src.replace(old, new, 1))
+print("labelled", path)
+PY
+
 # Post-assertions: the substitutions landed, the new file is real, and the gates hold.
 grep -q 'add(createSubAgentDispatchTool(settings, model, this.toList()))' "$factory" \
   || fail "dispatch registration NOT applied"
@@ -237,6 +264,8 @@ grep -q 'CompatCapture.dump(TAG, "generateText' "$chatapi" \
   || fail "generateText capture NOT applied"
 grep -q 'CompatCapture.dump(TAG, "streamText onFailure' "$chatapi" \
   || fail "streamText capture NOT applied"
+grep -q 'android:label="RikkaHub Compat"' "$manifest" \
+  || fail "app label NOT applied"
 
 # Surface the new file in the diff stat (it is untracked otherwise).
 git -C "$root" add -N "$target" 2>/dev/null || true
