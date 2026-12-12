@@ -22,10 +22,12 @@
 #   2. ChatToolFactory.createTools registers the dispatch tool at the end of the
 #      composed tool list, gated on the assistant's Sub Agent switch.
 #
-#   3. Separate package name (operator request): the release build gets
-#      applicationIdSuffix ".aistack", so this build installs ALONGSIDE the official
-#      app - no uninstall dance, and A/B testing is side by side. The workflow's
-#      google-services placeholder names the suffixed package to match.
+#   3. Separate package name (operator request): the release build's applicationId
+#      becomes "dev.aistack" - no rikkahub in the package, and the build installs
+#      ALONGSIDE the official app. The Kotlin namespace stays me.rerere.rikkahub
+#      (that is the upstream code's package; rewriting it across every file buys
+#      nothing). The workflow's google-services placeholder names dev.aistack to
+#      match.
 #
 #   4. CompatCapture debug aid (operator request): release builds deliberately log
 #      neither request nor response bodies (RequestLog.kt gates on BuildConfig.DEBUG),
@@ -84,7 +86,8 @@ target="$root/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.k
 fail() { echo "::error::$*"; exit 1; }
 
 # Mainline markers: the fork lines differ in every one of these, so a wrong ref or a
-# renamed marker file fails here instead of producing a mis-built APK.
+# renamed marker file fails here instead of producing a mis-built APK. Checked
+# BEFORE the applicationId edit rewrites the line it greps for.
 [ -f "$build_file" ] || fail "missing $build_file"
 [ -f "$manifest" ] || fail "missing $manifest"
 [ -f "$assistant_model" ] || fail "missing $assistant_model"
@@ -146,8 +149,11 @@ path.write_text(src.replace(old, new, 1))
 print("registered", path)
 PY
 
-# 3. The AIStack build keeps its own package name: it installs alongside the official
-#    app instead of replacing it (operator request, 2026-12-12).
+# 3. The AIStack build gets its own application identity - dev.aistack, no rikkahub
+#    in the package (operator request, 2026-12-12). Installs alongside the official
+#    app. Only the applicationId moves; the namespace (the code's own package) stays
+#    me.rerere.rikkahub, because that is the upstream code and rewriting it buys
+#    nothing. Manifest authorities derive from ${applicationId} and follow.
 python3 - "$build_file" <<'PY'
 import pathlib
 import sys
@@ -155,19 +161,19 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
-old = """    buildTypes {
-        release {
-            signingConfig = signingConfigs.getByName("release")"""
-new = """    buildTypes {
-        release {
-            // AIStack build: installs alongside the official app instead of replacing it
-            applicationIdSuffix = ".aistack"
-            signingConfig = signingConfigs.getByName("release")"""
+old = """    defaultConfig {
+        applicationId = "me.rerere.rikkahub"
+        minSdk = 26"""
+new = """    defaultConfig {
+        // AIStack: its own application identity - installs alongside the official
+        // app instead of replacing it (operator request: no rikkahub in the package)
+        applicationId = "dev.aistack"
+        minSdk = 26"""
 
 if src.count(old) != 1:
-    sys.exit("error: release buildType anchor not matched exactly once")
+    sys.exit("error: applicationId anchor not matched exactly once")
 path.write_text(src.replace(old, new, 1))
-print("suffixed", path)
+print("repackaged", path)
 PY
 
 # 4a. CompatCapture sink in the ai module's logging file. Appended at EOF; public so
@@ -479,8 +485,8 @@ grep -q 'reasoningLevel = assistant.subAgentReasoning' "$target" \
   || fail "worker reasoning NOT applied"
 grep -q 'assistant.subAgentMaxSteps' "$target" \
   || fail "step budget NOT applied"
-grep -q 'applicationIdSuffix = ".aistack"' "$build_file" \
-  || fail "application id suffix NOT applied"
+grep -q 'applicationId = "dev.aistack"' "$build_file" \
+  || fail "applicationId rename NOT applied"
 grep -q 'object CompatCapture' "$requestlog" \
   || fail "CompatCapture sink NOT added"
 grep -q 'CompatCapture.dump(TAG, "generateText' "$chatapi" \
