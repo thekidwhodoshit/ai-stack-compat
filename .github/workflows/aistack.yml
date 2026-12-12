@@ -4,7 +4,7 @@ name: AIStack
 # is excluded) with the patch applied by rikkahub/apply-compat.sh, and publishes
 # the APK as a release tagged `aistack/<upstream tag>-p<8 hex>`. The built app
 # is AIStack: mainline rikkahub plus the sub-agent feature set, package
-# me.rerere.rikkahub.aistack, installing alongside the official app.
+# dev.aistack, installing alongside the official app.
 #
 # The release tag carries a short hash of the patch script and its fragments.
 # That is what makes the skip honest: keyed on the upstream tag alone, a fixed
@@ -24,8 +24,8 @@ name: AIStack
 # while pointing Firebase at a project that does not exist. Nothing uploads
 # anywhere at build time or run time, and no mainline code is patched to remove
 # the dependency. The package named here must match the applicationId the patch
-# script produces - the AIStack build carries the ".aistack" suffix so it
-# installs alongside the official app.
+# script produces - the AIStack build carries "dev.aistack" so it installs
+# alongside the official app.
 
 on:
   schedule:
@@ -198,7 +198,7 @@ jobs:
                 "client_info": {
                   "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
                   "android_client_info": {
-                    "package_name": "me.rerere.rikkahub.aistack"
+                    "package_name": "dev.aistack"
                   }
                 },
                 "oauth_client": [],
@@ -213,7 +213,7 @@ jobs:
             "configuration_version": "1"
           }
           JSON
-            echo "placeholder written; package_name must match the patched applicationId (me.rerere.rikkahub.aistack) or the google-services plugin fails"
+            echo "placeholder written; package_name must match the patched applicationId (dev.aistack) or the google-services plugin fails"
           } > "$RUNNER_TEMP/gservices.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/gservices.log"
@@ -261,7 +261,7 @@ jobs:
             gh release create "$RELEASE" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "AIStack $TAG, patch p$PATCH" \
-              --notes "Built from rikkahub/rikkahub at $TAG with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of the patch script and fragments' sha256). Package: me.rerere.rikkahub.aistack - installs alongside the official RikkaHub app, no uninstall needed. Signed with this repository's key. A new patch id means the next run builds again; the same one means it skips. The google-services.json inside is a placeholder pointing Firebase at a project that does not exist; analytics and crash reports go nowhere."
+              --notes "Built from rikkahub/rikkahub at $TAG with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of the patch script and fragments' sha256). Package: dev.aistack - installs alongside the official RikkaHub app, no uninstall needed. Signed with this repository's key. A new patch id means the next run builds again; the same one means it skips. The google-services.json inside is a placeholder pointing Firebase at a project that does not exist; analytics and crash reports go nowhere."
           } > "$RUNNER_TEMP/publish.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/publish.log"
