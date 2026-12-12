@@ -12,6 +12,12 @@ name: AIStack
 # an identical APK every day. Editing the patch changes the hash, so the next
 # run publishes a new release instead of being told there is nothing to do.
 #
+# The checkout is pinned to the COMMIT the tag points at, not the tag: tags are
+# mutable, and a deleted or force-pushed upstream tag would leave a release whose
+# corresponding source reference dangles (AGPL section 6). Every release also
+# attaches the complete patched source tree the APK was built from, so the
+# corresponding source travels with the binary.
+#
 # Build steps follow mainline's own daily-build.yml: JetBrains JDK 21, pnpm 11 +
 # Node 22 with the web-ui dependencies installed before Gradle (the :web
 # module's preBuild runs `pnpm run build`), then a plain
@@ -24,8 +30,8 @@ name: AIStack
 # while pointing Firebase at a project that does not exist. Nothing uploads
 # anywhere at build time or run time, and no mainline code is patched to remove
 # the dependency. The package named here must match the applicationId the patch
-# script produces - the AIStack build carries "dev.aistack" so it installs
-# alongside the official app.
+# script produces - dev.aistack, so the build installs alongside the official
+# app.
 
 on:
   schedule:
@@ -65,6 +71,17 @@ jobs:
               echo "::error::no mainline release tag found"
               exit 1
             fi
+            # Pin the source: resolve the tag to the COMMIT it points at, so the
+            # release's corresponding source cannot dangle if upstream deletes or
+            # force-pushes the tag. Annotated tags need the ^{} dereference.
+            upstream_sha="$(git ls-remote "https://github.com/rikkahub/rikkahub.git" "refs/tags/$tag^{}" | awk '{print $1}')"
+            if [ -z "$upstream_sha" ]; then
+              upstream_sha="$(git ls-remote "https://github.com/rikkahub/rikkahub.git" "refs/tags/$tag" | awk '{print $1}')"
+            fi
+            if [ -z "$upstream_sha" ]; then
+              echo "::error::could not resolve $tag to a commit"
+              exit 1
+            fi
             # The patch's own identity, so a fixed patch is not mistaken for
             # "already done". Both live in this checkout, which is why the hash
             # is taken before the build. An empty or missing patches/ directory
@@ -76,9 +93,11 @@ jobs:
                          } | sha256sum | cut -c1-8)"
             release="aistack/$tag-p$patch_id"
             echo "upstream tag: $tag"
+            echo "upstream commit: $upstream_sha"
             echo "patch id:    p$patch_id"
             echo "release tag: $release"
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=$upstream_sha" >> "$GITHUB_OUTPUT"
             echo "patch=$patch_id" >> "$GITHUB_OUTPUT"
             echo "release=$release" >> "$GITHUB_OUTPUT"
             if gh release view "$release" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -90,12 +109,12 @@ jobs:
           } > "$RUNNER_TEMP/resolve.log" 2>&1
           cat "$RUNNER_TEMP/resolve.log"
 
-      - name: Check out upstream at the tag
+      - name: Check out upstream at the pinned commit
         if: steps.tag.outputs.skip != 'true'
         uses: actions/checkout@v7
         with:
           repository: rikkahub/rikkahub
-          ref: ${{ steps.tag.outputs.tag }}
+          ref: ${{ steps.tag.outputs.upstream_sha }}
           path: upstream
 
       - name: Apply the rikkahub patches
@@ -240,6 +259,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
+          UPSTREAM_SHA: ${{ steps.tag.outputs.upstream_sha }}
           PATCH: ${{ steps.tag.outputs.patch }}
           RELEASE: ${{ steps.tag.outputs.release }}
         run: |
@@ -251,17 +271,28 @@ jobs:
             [ -n "$apk" ] || { echo "::error::no APK produced"; exit 1; }
             mkdir -p ../dist
             cp "$apk" "../dist/aistack-${TAG}-p${PATCH}.apk"
-            ( cd ../dist && sha256sum -- *.apk > SHA256SUMS )
+            # AGPL corresponding source: the complete patched tree this APK was
+            # built from, so it travels with the binary regardless of what
+            # upstream does to its tags or history.
+            tar -czf "../dist/aistack-${TAG}-p${PATCH}-source.tar.gz" \
+              --exclude='.git' \
+              --exclude='build' \
+              --exclude='.gradle' \
+              --exclude='node_modules' \
+              --exclude='./local.properties' \
+              .
+            ( cd ../dist && sha256sum -- * > SHA256SUMS )
             assets=( "../dist/aistack-${TAG}-p${PATCH}.apk" ../dist/SHA256SUMS )
             if [ -f app/build/outputs/mapping/githubRelease/mapping.txt ]; then
               # R8 de-obfuscation for crash stacks; this build's own mapping,
               # because the patch changes the code upstream's mapping describes.
               assets+=( app/build/outputs/mapping/githubRelease/mapping.txt )
             fi
+            assets+=( "../dist/aistack-${TAG}-p${PATCH}-source.tar.gz" )
             gh release create "$RELEASE" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "AIStack $TAG, patch p$PATCH" \
-              --notes "Built from rikkahub/rikkahub at $TAG with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of the patch script and fragments' sha256). Package: dev.aistack - installs alongside the official RikkaHub app, no uninstall needed. Signed with this repository's key. A new patch id means the next run builds again; the same one means it skips. The google-services.json inside is a placeholder pointing Firebase at a project that does not exist; analytics and crash reports go nowhere."
+              --notes "Built from rikkahub/rikkahub at commit $UPSTREAM_SHA (tag $TAG) with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of the patch script and fragments' sha256). Package: dev.aistack - installs alongside the official RikkaHub app, no uninstall needed. Signed with this repository's key. A new patch id means the next run builds again; the same one means it skips. The google-services.json inside is a placeholder pointing Firebase at a project that does not exist; analytics and crash reports go nowhere. The -source.tar.gz asset is the complete patched tree the APK was built from (AGPL corresponding source)."
           } > "$RUNNER_TEMP/publish.log" 2>&1
           status=$?
           cat "$RUNNER_TEMP/publish.log"
