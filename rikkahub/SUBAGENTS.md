@@ -16,12 +16,12 @@ produced it. Written 2026-12-12.
 - The fork chain `rikkahub → ExTV/rikkahub-agent → wuyhong715/rikkahub-agent-pure` adds
   agent features (and, in Pure, long-run hardening). Mainline has none of Pure's
   additions.
-- This repository (`ai-stack-compat`) publishes patched builds of upstream apps as
-  releases. A feature lands as **anchored, asserted edits** in `rikkahub/apply-compat.sh`
-  and ships as a release tagged `rikkahub/<upstream-tag>-p<8-hex-of-patch-hash>`, signed
-  with this repo's key, built by a workflow that resolves the newest upstream tag.
-  The hash covers the patch script and its fragments only — documentation edits do not
-  trigger a rebuild.
+- This repository (`ai-stack`, renamed from `ai-stack-compat` when the project took its
+  own name) publishes patched builds of upstream apps as releases. A feature lands as
+  **anchored, asserted edits** in `rikkahub/apply-compat.sh` and ships as a release
+  tagged `aistack/<upstream-tag>-p<8-hex-of-patch-hash>`, signed with this repo's key,
+  built by a workflow that resolves the newest upstream tag. The hash covers the patch
+  script and its fragments only — documentation edits do not trigger a rebuild.
 - The previous `rikkahub/` line (the "Moxw line") patched the Pure fork's `-moxw` tags
   with six fork-specific bug fixes. It was retired on 2026-12-12: those bugs are fork
   artifacts and mainline has none of them. Its releases remain as history.
