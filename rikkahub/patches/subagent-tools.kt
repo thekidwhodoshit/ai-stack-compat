@@ -21,6 +21,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -69,38 +70,40 @@ internal fun createSubAgentDispatchTool(
     """.trimIndent(),
     parameters = {
         InputSchema.Obj(
-            properties = buildJsonObject {
-                putJsonObject("brief") {
-                    put("type", "string")
-                    put(
+            properties = buildJsonObject { schema ->
+                schema.putJsonObject("brief") { prop ->
+                    prop.put("type", "string")
+                    prop.put(
                         "description",
                         "The ONE job, stated small and self-contained. For writes: the exact " +
                             "destination path and the content or requirements. The sub sees only " +
                             "this and its own tools.",
                     )
                 }
-                putJsonObject("model") {
-                    put("type", "string")
-                    put(
+                schema.putJsonObject("model") { prop ->
+                    prop.put("type", "string")
+                    prop.put(
                         "description",
                         "Worker model: a model id or exact display name the user configured, or " +
                             "\"self\" to run this same model. No default exists; an unknown name " +
                             "fails with the list of configured models.",
                     )
                 }
-                putJsonObject("tools") {
-                    put("type", "array")
-                    putJsonArray("items") { put("type", "string") }
-                    put(
+                schema.putJsonObject("tools") { prop ->
+                    prop.put("type", "array")
+                    prop.putJsonArray("items") { item ->
+                        item.put("type", "string")
+                    }
+                    prop.put(
                         "description",
                         "Exact tool names (from your own tool list) the sub may use. Omit to " +
                             "grant all of them except this dispatch tool. Keep it narrow: the " +
                             "toolset is the sub's permission boundary and its every-step cost.",
                     )
                 }
-                putJsonObject("return") {
-                    put("type", "string")
-                    put(
+                schema.putJsonObject("return") { prop ->
+                    prop.put("type", "string")
+                    prop.put(
                         "description",
                         "answer = answer with verbatim quotes per claim (default). " +
                             "verbatim = located blocks with file path + line numbers, no interpretation. " +
@@ -115,10 +118,10 @@ internal fun createSubAgentDispatchTool(
     execute = { input ->
         val obj = input.jsonObject
         val brief = obj["brief"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: return@Tool dispatchError("brief is required and must be non-empty")
+            ?: dispatchFail("brief is required and must be non-empty")
         val shape = obj["return"]?.jsonPrimitive?.contentOrNull ?: "answer"
         if (shape !in RETURN_SHAPES) {
-            return@Tool dispatchError("return must be one of ${RETURN_SHAPES.joinToString(", ")}; got \"$shape\"")
+            dispatchFail("return must be one of ${RETURN_SHAPES.joinToString(", ")}; got \"$shape\"")
         }
         val requested = obj["tools"]?.jsonArray
             ?.mapNotNull { it.jsonPrimitive.contentOrNull }
@@ -130,7 +133,7 @@ internal fun createSubAgentDispatchTool(
             .filter { requested.isEmpty() || it.name in requested }
             .map { it.copy(needsApproval = { false }) }
         if (requested.isNotEmpty() && childTools.isEmpty()) {
-            return@Tool dispatchError(
+            dispatchFail(
                 "none of the requested tool names matched; use exact names from your own tool list"
             )
         }
@@ -208,7 +211,7 @@ internal fun createSubAgentDispatchTool(
 
 private class WorkerModel(
     val model: Model,
-    val providerSetting: me.rerere.ai.provider.ProviderSetting,
+    val providerSetting: ProviderSetting,
 ) {
     val displayName: String get() = model.displayName.ifBlank { model.modelId }
 }
@@ -223,27 +226,30 @@ private fun resolveWorkerModel(
     fallback: Model,
     input: JsonObject,
 ): WorkerModel {
+    val configured = settings.providers
+        .flatMap { it.models }
+        .map { it.displayName }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .take(12)
+        .joinToString(", ")
     val raw = input["model"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        ?: dispatchError(
+        ?: dispatchFail(
             "model is required: no default exists. Name a worker model by id or exact display " +
-                "name, or \"self\". Configured models: " +
-                settings.providers.flatMap { it.models }.map { it.displayName }.take(12).joinToString(", ")
+                "name, or \"self\". Configured models: $configured"
         )
-    val resolved = if (raw.equals("self", ignoreCase = true)) {
+    val resolved = if (raw.lowercase() == "self") {
         fallback
     } else {
         val byId = runCatching { Uuid.parse(raw) }.getOrNull()?.let { settings.findModelById(it) }
         byId ?: settings.providers
             .flatMap { it.models }
-            .firstOrNull { it.displayName.equals(raw, ignoreCase = true) }
-    } ?: dispatchError(
-        "worker model \"$raw\" not found. Configured models: " +
-            settings.providers.flatMap { it.models }.map { it.displayName }.take(12).joinToString(", ")
-    )
+            .firstOrNull { it.displayName.lowercase() == raw.lowercase() }
+    } ?: dispatchFail("worker model \"$raw\" not found. Configured models: $configured")
     val providerSetting = resolved.findProvider(settings.providers)
-        ?: dispatchError("worker model \"${resolved.displayName}\" has no provider configured")
+        ?: dispatchFail("worker model \"${resolved.displayName}\" has no provider configured")
     if (!providerSetting.enabled) {
-        dispatchError("the provider of worker model \"${resolved.displayName}\" is disabled")
+        dispatchFail("the provider of worker model \"${resolved.displayName}\" is disabled")
     }
     return WorkerModel(resolved, providerSetting)
 }
@@ -310,8 +316,12 @@ private fun parkTranscript(
     return "/tool_outputs/${file.name}"
 }
 
-private fun dispatchError(message: String): List<UIMessagePart> =
-    listOf(UIMessagePart.Text("[sub-agent dispatch refused: $message]"))
+/**
+ * Refusals from inside the dispatch (bad arguments, unknown worker model) become the
+ * tool's error output via the agent loop's catch, which prefixes the message and keeps
+ * it readable for the dispatching agent.
+ */
+private fun dispatchFail(message: String): Nothing = throw IllegalStateException(message)
 
 private object SubAgentSupport : KoinComponent {
     val providerManager: ProviderManager by lazy { get() }
