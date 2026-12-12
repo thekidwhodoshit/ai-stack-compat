@@ -23,7 +23,9 @@
 #   2. ChatToolFactory.createTools: the MCP block gains the sub-agent-only pool and the
 #      dispatch tool registration (gated on the Sub Agent switch) moves to the end of
 #      it. Servers in subAgentMcpServers but NOT in mcpServers are withheld from the
-#      parent's declared tools and exist only in the sub-only pool.
+#      parent's declared tools and exist only in the sub-only pool. The filtered
+#      server set is converted with toSet() - filter on a Set returns a List, and the
+#      assistant's copy() wants the Set (found by the second red build).
 #
 #   3. Separate package name (operator request): the release build's applicationId
 #      becomes "dev.aistack" - no rikkahub in the package, and the build installs
@@ -71,7 +73,8 @@
 #      what it does in plain language (operator request, 2026-12-12). The sub-agent
 #      MCP picker renders the enabled servers as switch rows in a formItem's content
 #      slot - plain Compose, no modification to the McpPicker component (which is
-#      hardwired to the assistant's own mcpServers field).
+#      hardwired to the assistant's own mcpServers field) - and adds the foundation
+#      layout Row import, which AssistantBasicPage never had.
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -132,7 +135,9 @@ cp "$fragment" "$target"
 # 2. ChatToolFactory: sub-agent-only MCP pool + the gated dispatch registration.
 #    The sub-only pool holds tools from servers picked in subAgentMcpServers but not
 #    in mcpServers - they are never declared to the main model, so a dispatch is the
-#    only path through which a child can receive them.
+#    only path through which a child can receive them. The filtered servers go back
+#    through toSet(): Set.filter returns a List, and the assistant's copy() wants the
+#    Set (found by the second red build).
 python3 - "$factory" <<'PY'
 import pathlib
 import sys
@@ -155,6 +160,7 @@ new = """                        execute = { mcpManager.callTool(serverId, tool.
             // only a dispatch can grant them to its child.
             val subOnlyMcpTools = assistant.subAgentMcpServers
                 .filter { it !in assistant.mcpServers }
+                .toSet()
                 .takeIf { it.isNotEmpty() }
                 ?.let { mcpManager.getAllAvailableTools(assistant.copy(mcpServers = it)) }
                 .orEmpty()
@@ -345,7 +351,8 @@ PY
 #    collectAsStateWithLifecycle) are hoisted into the composable body next to
 #    modelListState - CardGroup's content lambda is a non-composable builder; the
 #    kill switch lives in its own always-present CardGroup; and every anchor is taken
-#    from the fetched upstream file, never from remembered structure. The worker
+#    from the fetched upstream file, never from remembered structure (the second red
+#    build anchored on a CardGroup shape that only existed in memory). The worker
 #    thinking control reuses mainline's ReasoningButton; the step field copies the
 #    commit-on-blur numeric pattern of contextMessageLimit. Return-shape options are
 #    stored lowercase (the schema's contract) and displayed capitalized through
@@ -353,7 +360,8 @@ PY
 #    in plain language (operator request, 2026-12-12). The sub-agent MCP picker
 #    renders the enabled servers as switch rows in a formItem's content slot - plain
 #    Compose, no modification to the McpPicker component (which is hardwired to the
-#    assistant's own mcpServers field).
+#    assistant's own mcpServers field) - and adds the foundation layout Row import,
+#    which AssistantBasicPage never had (found by the second red build).
 python3 - "$basic_page" <<'PY'
 import pathlib
 import sys
@@ -361,7 +369,18 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
-# 7a. Collect the MCP server configs in composable context, next to the chat
+# 7a. The Row import, slotted into the file's ASCII-sorted foundation imports.
+old_row_import = """import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets"""
+new_row_import = """import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets"""
+
+if src.count(old_row_import) != 1:
+    sys.exit("error: Row import anchor not matched exactly once")
+src = src.replace(old_row_import, new_row_import, 1)
+
+# 7b. Collect the MCP server configs in composable context, next to the chat
 #     model's list state - NOT inside a CardGroup builder.
 old_collect = """    val modelListState = rememberModelListState(
         modelId = assistant.chatModelId,
@@ -379,7 +398,7 @@ if src.count(old_collect) != 1:
     sys.exit("error: mcpServerConfigs collection anchor not matched exactly once")
 src = src.replace(old_collect, new_collect, 1)
 
-# 7b. The Sub Agent cards, anchored on the opacity slider's tail - text verified
+# 7c. The Sub Agent cards, anchored on the opacity slider's tail - text verified
 #     against the 3.4.0 file.
 old_card = """                        valueRange = 0f..1f,
                         steps = 19,
@@ -616,6 +635,8 @@ grep -q 'val subAgentAutoApprove: Boolean = false' "$assistant_model" \
   || fail "Assistant auto-approve field NOT applied"
 grep -q 'val subAgentMcpServers: Set<Uuid> = emptySet()' "$assistant_model" \
   || fail "Assistant MCP field NOT applied"
+grep -q 'import androidx.compose.foundation.layout.Row' "$basic_page" \
+  || fail "Row import NOT applied"
 grep -q 'val mcpServerConfigs by vm.mcpServerConfigs.collectAsStateWithLifecycle()' "$basic_page" \
   || fail "mcpServerConfigs collection NOT applied"
 grep -q 'headlineContent = { Text("Sub Agent") }' "$basic_page" \
