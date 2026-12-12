@@ -258,6 +258,9 @@ private class WorkerModel(
  * Worker resolution (operator decision 2, refined by the v2 UI): dispatch argument >
  * assistant's configured worker > fail. No silent fallback to the parent's model.
  * An unresolvable name fails with a readable list so the dispatching agent can retry.
+ *
+ * Note: the elvis chains live INSIDE each when branch - `branch -> { block } ?: x`
+ * does not parse (the block closes the branch, and the parser then demands '->').
  */
 private fun resolveWorkerModel(
     settings: Settings,
@@ -275,12 +278,14 @@ private fun resolveWorkerModel(
     val raw = input["model"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
     val resolved = when {
         raw != null && raw.lowercase() == "self" -> fallback
+
         raw != null -> {
             val byId = runCatching { Uuid.parse(raw) }.getOrNull()?.let { settings.findModelById(it) }
             byId ?: settings.providers
                 .flatMap { it.models }
                 .firstOrNull { it.displayName.lowercase() == raw.lowercase() }
-        } ?: dispatchFail("worker model \"$raw\" not found. Configured models: $configured")
+                ?: dispatchFail("worker model \"$raw\" not found. Configured models: $configured")
+        }
 
         configuredWorker != null -> settings.findModelById(configuredWorker)
             ?: dispatchFail(
