@@ -1,6 +1,6 @@
 # Build logs
 
-One file per workflow: `rikkahub.md` and `searchmob.md`. Each is rewritten by
+One file per workflow: `aistack.md` and `searchmob.md`. Each is rewritten by
 its own run, so a build is read here instead of in a phone browser scrolling a
 live job.
 
