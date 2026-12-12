@@ -113,8 +113,9 @@ different signature, which Android refuses to install over the official app.
 
 `searchmob.yml` runs daily, resolves the newest upstream release tag, and exits immediately
 if this repo already has a release for that tag. Otherwise it checks out
-`FlintWave/SearchMob` at the tag, applies the patch, builds `assembleDebug`, and publishes
-the APK plus `SHA256SUMS` as a release tagged the same way.
+`FlintWave/SearchMob` at the pinned upstream commit, applies the patch, builds
+`assembleDebug`, and publishes the APK, the patched source archive, and `SHA256SUMS` as a
+release tagged the same way.
 
 The patch is asserted, not assumed. `apply-compat.sh` exits non-zero if either substitution
 stops matching, because a silent miss would ship an unpatched APK that fails later with
@@ -159,6 +160,18 @@ GitHub masks *secrets*, not freshly generated output. On any machine with a JDK:
 Delete the local file once the secret is set. If a key was ever generated in a CI run
 on this public repository, treat it as compromised: generate a fresh one, update the
 secret, and reinstall the apps it signed.
+
+### Rotating the key
+
+Rotation is one reinstall of both apps, nothing more:
+
+1. Generate a fresh keystore locally (the command above) and update
+   `SIGNING_KEYSTORE_B64` in the repository secrets.
+2. Run both workflows — the new releases are signed with the new key.
+3. Uninstall and reinstall both apps (a new signature cannot update the old install).
+
+The old key stops mattering the moment nothing installed trusts it: keep it only if
+you also want the historical releases to keep installing over each other.
 
 ## Licence
 
