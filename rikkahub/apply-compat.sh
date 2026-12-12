@@ -12,15 +12,14 @@
 #      model (operator decision 1b): the dispatch call itself is the approval moment -
 #      the tool declares needsApproval = { true }, so mainline's existing approval UI
 #      asks once per dispatch with the brief and granted tool list visible in the call's
-#      input, and inside the child every granted tool runs auto-approved. No default
-#      worker model exists (decision 2); the dispatch must name one, and an unknown name
-#      fails with the list of configured models. Depth 1 (decision 3): the child never
+#      input, and inside the child every granted tool runs auto-approved. Worker model
+#      resolution: dispatch argument > assistant's configured worker > fail; never a
+#      silent fallback to the parent's model. Depth 1 (decision 3): the child never
 #      sees the dispatch tool, so it cannot spawn subs. Creating the tool also arms
-#      CompatCapture (below) with the app's external files dir.
+#      CompatCapture (edit 4) with the app's external files dir.
 #
 #   2. ChatToolFactory.createTools registers the dispatch tool at the end of the
-#      composed tool list, so it exists for every assistant and rides behind the
-#      factory's existing output-truncation wrapper like any other tool.
+#      composed tool list, gated on the assistant's Sub Agent switch.
 #
 #   3. Separate package name (operator request): the release build gets
 #      applicationIdSuffix ".compat", so this build installs ALONGSIDE the official
@@ -41,6 +40,16 @@
 #      glance. A manifest literal rather than a string resource - it wins over every
 #      locale's translated app_name.
 #
+#   6. Assistant gains the sub-agent settings (v2 UI, rikkahub/V2-BACKLOG.md item 1):
+#      subAgentEnabled (kill switch), subAgentWorkerModelId (per-assistant preferred
+#      worker - allowed by decision 2, never a silent global default), subAgentReturn
+#      (default return shape), subAgentSystemPrompt (optional full replacement of the
+#      built-in playbook). Serializable with defaults, so existing settings decode.
+#
+#   7. Assistant Basic page gains the Sub Agent card: the kill switch, a worker-model
+#      picker reusing mainline's ModelField/ModelListSheet, a return-shape Select, and
+#      a system-prompt override field. Visible only while the switch is on.
+#
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
 # bug; instead this script exits non-zero and the build fails.
@@ -55,6 +64,8 @@ build_file="$root/app/build.gradle.kts"
 manifest="$root/app/src/main/AndroidManifest.xml"
 requestlog="$root/ai/src/main/java/me/rerere/ai/util/RequestLog.kt"
 chatapi="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt"
+assistant_model="$root/app/src/main/java/me/rerere/rikkahub/data/model/Assistant.kt"
+basic_page="$root/app/src/main/java/me/rerere/rikkahub/ui/pages/assistant/detail/AssistantBasicPage.kt"
 fragment="$here/patches/subagent-tools.kt"
 target="$root/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt"
 
@@ -64,6 +75,8 @@ fail() { echo "::error::$*"; exit 1; }
 # renamed marker file fails here instead of producing a mis-built APK.
 [ -f "$build_file" ] || fail "missing $build_file"
 [ -f "$manifest" ] || fail "missing $manifest"
+[ -f "$assistant_model" ] || fail "missing $assistant_model"
+[ -f "$basic_page" ] || fail "missing $basic_page"
 [ -f "$root/ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt" ] || fail "missing mainline AgentLoop"
 [ -f "$root/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt" ] || fail "missing mainline RikkaHubApp"
 grep -q 'applicationId = "me.rerere.rikkahub"' "$build_file" \
@@ -92,9 +105,8 @@ grep -q 'val parameters: () -> InputSchema? = { null }' \
 mkdir -p "$(dirname "$target")"
 cp "$fragment" "$target"
 
-# 2. Register the dispatch tool at the end of the composed tool list, inside
-#    createTools' buildList - `this.toList()` snapshots every tool composed so far
-#    (memory, search, local, conversations, workspace, skills, mcp) as the grant pool.
+# 2. Register the dispatch tool at the end of the composed tool list, gated on the
+#    assistant's Sub Agent switch.
 python3 - "$factory" <<'PY'
 import pathlib
 import sys
@@ -111,7 +123,9 @@ new = """                        execute = { mcpManager.callTool(serverId, tool.
                     )
                 )
             }
-            add(createSubAgentDispatchTool(settings, model, this.toList()))
+            if (assistant.subAgentEnabled) {
+                add(createSubAgentDispatchTool(settings, assistant, model, this.toList()))
+            }
         }"""
 
 if src.count(old) != 1:
@@ -189,14 +203,12 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
-# the import, kept in the file's sorted import block
 old_import = "import me.rerere.ai.util.configureReferHeaders"
 new_import = "import me.rerere.ai.util.CompatCapture\nimport me.rerere.ai.util.configureReferHeaders"
 if src.count(old_import) != 1:
     sys.exit("error: import anchor not matched exactly once")
 src = src.replace(old_import, new_import, 1)
 
-# generateText: the non-streaming path
 old_gen = """        val response = client.newCall(request).await()
         if (!response.isSuccessful) {
             throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
@@ -213,7 +225,6 @@ if src.count(old_gen) != 1:
     sys.exit("error: generateText failure anchor not matched exactly once")
 src = src.replace(old_gen, new_gen, 1)
 
-# streamText: the SSE failure handler; requestBody is in scope in this closure
 old_stream = """                val bodyRaw = response?.body?.stringSafe()
                 try {"""
 new_stream = """                val bodyRaw = response?.body?.stringSafe()
@@ -249,13 +260,128 @@ path.write_text(src.replace(old, new, 1))
 print("labelled", path)
 PY
 
+# 6. Assistant gains the sub-agent settings. Defaults keep every existing settings
+#    JSON decodable (missing keys fall back), and the kill switch default is OFF.
+python3 - "$assistant_model" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+old = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
+)"""
+new = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
+    // compat: sub-agent (rikkahub/SUBAGENTS.md, rikkahub/V2-BACKLOG.md)
+    val subAgentEnabled: Boolean = false, // registers the dispatch_subagent tool for this assistant
+    val subAgentWorkerModelId: Uuid? = null, // preferred worker; null = dispatch must name a model
+    val subAgentReturn: String = "answer", // default return shape: answer | verbatim | full
+    val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
+)"""
+
+if src.count(old) != 1:
+    sys.exit("error: Assistant fields anchor not matched exactly once")
+path.write_text(src.replace(old, new, 1))
+print("settings", path)
+PY
+
+# 7. Assistant Basic page: the Sub Agent card, after the last existing CardGroup.
+#    Anchored on the opacity slider's unique tail; only mainline's proven components
+#    are used (CardGroup/formItem/switchItem, ModelField/ModelListSheet, Select).
+python3 - "$basic_page" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+old = """                        valueRange = 0f..1f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}"""
+new = """                        valueRange = 0f..1f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        CardGroup {
+            switchItem(
+                checked = assistant.subAgentEnabled,
+                onCheckedChange = { onUpdate(assistant.copy(subAgentEnabled = it)) },
+                supportingContent = { Text("Adds the dispatch_subagent tool. Every dispatch asks for approval and shows its brief and granted tools.") },
+                headlineContent = { Text("Sub Agent") },
+            )
+            if (assistant.subAgentEnabled) {
+                val workerListState = rememberModelListState(
+                    modelId = assistant.subAgentWorkerModelId,
+                    providers = providers,
+                    type = ModelType.CHAT,
+                )
+                ModelListSheet(
+                    state = workerListState,
+                    onSelect = { onUpdate(assistant.copy(subAgentWorkerModelId = it.id)) },
+                )
+                formItem(
+                    headlineContent = { Text("Worker model") },
+                    supportingContent = { Text("Default for dispatches that don't name one. Without this, every dispatch must name a model.") },
+                ) {
+                    ModelField(
+                        model = workerListState.currentModel,
+                        onClick = { workerListState.open() },
+                    )
+                }
+                formItem(
+                    headlineContent = { Text("Default return shape") },
+                ) {
+                    Select(
+                        options = listOf("answer", "verbatim", "full"),
+                        selectedOption = assistant.subAgentReturn,
+                        onOptionSelected = { onUpdate(assistant.copy(subAgentReturn = it)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        optionToString = { it },
+                    )
+                }
+                formItem(
+                    headlineContent = { Text("Sub system prompt") },
+                    supportingContent = { Text("Optional. Replaces the built-in one-job playbook entirely when set.") },
+                ) {
+                    OutlinedTextField(
+                        value = assistant.subAgentSystemPrompt ?: "",
+                        onValueChange = { onUpdate(assistant.copy(subAgentSystemPrompt = it.ifBlank { null })) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                    )
+                }
+            }
+        }
+    }
+}"""
+
+if src.count(old) != 1:
+    sys.exit("error: Basic page anchor not matched exactly once")
+path.write_text(src.replace(old, new, 1))
+print("ui", path)
+PY
+
 # Post-assertions: the substitutions landed, the new file is real, and the gates hold.
-grep -q 'add(createSubAgentDispatchTool(settings, model, this.toList()))' "$factory" \
+grep -q 'if (assistant.subAgentEnabled) {' "$factory" \
+  || fail "dispatch registration gate NOT applied"
+grep -q 'createSubAgentDispatchTool(settings, assistant, model, this.toList())' "$factory" \
   || fail "dispatch registration NOT applied"
 grep -q 'fun createSubAgentDispatchTool' "$target" \
   || fail "dispatch tool NOT added"
 grep -q 'needsApproval = { true }' "$target" \
   || fail "dispatch approval gate NOT set"
+grep -q 'assistant.subAgentWorkerModelId' "$target" \
+  || fail "configured worker resolution NOT applied"
 grep -q 'applicationIdSuffix = ".compat"' "$build_file" \
   || fail "application id suffix NOT applied"
 grep -q 'object CompatCapture' "$requestlog" \
@@ -266,6 +392,10 @@ grep -q 'CompatCapture.dump(TAG, "streamText onFailure' "$chatapi" \
   || fail "streamText capture NOT applied"
 grep -q 'android:label="RikkaHub Compat"' "$manifest" \
   || fail "app label NOT applied"
+grep -q 'val subAgentEnabled: Boolean = false' "$assistant_model" \
+  || fail "Assistant fields NOT applied"
+grep -q 'headlineContent = { Text("Sub Agent") }' "$basic_page" \
+  || fail "Sub Agent card NOT applied"
 
 # Surface the new file in the diff stat (it is untracked otherwise).
 git -C "$root" add -N "$target" 2>/dev/null || true
