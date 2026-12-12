@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.ai.util.CompatCapture
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -53,9 +54,14 @@ private val RETURN_SHAPES = setOf("answer", "verbatim", "full")
  * once per dispatch, with the brief and the granted tool list visible in the call's
  * input. Inside the child, every granted tool runs auto-approved - the toolset in the
  * approved input is the permission boundary, and nothing outside it is reachable.
+ *
+ * Worker model (operator decision 2, refined by the v2 UI): resolution order is
+ * dispatch argument > assistant's configured worker (Assistant Basic page) > fail.
+ * There is never a silent fallback to the parent's model; "self" names it explicitly.
  */
 internal fun createSubAgentDispatchTool(
     settings: Settings,
+    assistant: Assistant,
     model: Model,
     grantedPool: List<Tool>,
 ): Tool {
@@ -102,9 +108,10 @@ internal fun createSubAgentDispatchTool(
                             put("type", "string")
                             put(
                                 "description",
-                                "Worker model: a model id or exact display name the user configured, or " +
-                                    "\"self\" to run this same model. No default exists; an unknown name " +
-                                    "fails with the list of configured models.",
+                                "Optional worker model: a model id or exact display name the user " +
+                                    "configured, or \"self\" for this same model. Omit only when this " +
+                                    "assistant has a worker model configured in its settings; otherwise " +
+                                    "required - an unknown name fails with the list of configured models.",
                             )
                         },
                     )
@@ -130,14 +137,15 @@ internal fun createSubAgentDispatchTool(
                             put("type", "string")
                             put(
                                 "description",
-                                "answer = answer with verbatim quotes per claim (default). " +
+                                "answer = answer with verbatim quotes per claim. " +
                                     "verbatim = located blocks with file path + line numbers, no interpretation. " +
-                                    "full = the complete requested content, byte-for-byte, no commentary.",
+                                    "full = the complete requested content, byte-for-byte, no commentary. " +
+                                    "Omit to use this assistant's configured default.",
                             )
                         },
                     )
                 },
-                required = listOf("brief", "model"),
+                required = listOf("brief"),
             )
         },
         needsApproval = { true },
@@ -145,7 +153,8 @@ internal fun createSubAgentDispatchTool(
             val obj = input.jsonObject
             val brief = obj["brief"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: dispatchFail("brief is required and must be non-empty")
-            val shape = obj["return"]?.jsonPrimitive?.contentOrNull ?: "answer"
+            val shape = obj["return"]?.jsonPrimitive?.contentOrNull
+                ?: assistant.subAgentReturn.ifBlank { "answer" }
             if (shape !in RETURN_SHAPES) {
                 dispatchFail("return must be one of ${RETURN_SHAPES.joinToString(", ")}; got \"$shape\"")
             }
@@ -164,15 +173,17 @@ internal fun createSubAgentDispatchTool(
                 )
             }
 
-            val worker = resolveWorkerModel(settings, model, obj)
+            val worker = resolveWorkerModel(settings, model, assistant.subAgentWorkerModelId, obj)
             Log.i(
                 TAG,
                 "dispatch: shape=$shape model=${worker.displayName} tools=${childTools.map { it.name }}",
             )
 
             val provider = SubAgentSupport.providerManager.getProviderByType(worker.providerSetting)
+            val systemPrompt = assistant.subAgentSystemPrompt?.takeIf { it.isNotBlank() }
+                ?: childSystemPrompt(shape)
             val messages = listOf(
-                UIMessage.system(childSystemPrompt(shape)),
+                UIMessage.system(systemPrompt),
                 UIMessage.user(brief),
             )
             var final: UIMessage? = null
@@ -244,13 +255,14 @@ private class WorkerModel(
 }
 
 /**
- * No default worker exists (operator decision 2): the dispatch must name one, by model id
- * or exact display name, or "self" for the dispatching conversation's own model. An
- * unresolvable name fails with a readable list so the dispatching agent can retry.
+ * Worker resolution (operator decision 2, refined by the v2 UI): dispatch argument >
+ * assistant's configured worker > fail. No silent fallback to the parent's model.
+ * An unresolvable name fails with a readable list so the dispatching agent can retry.
  */
 private fun resolveWorkerModel(
     settings: Settings,
     fallback: Model,
+    configuredWorker: Uuid?,
     input: JsonObject,
 ): WorkerModel {
     val configured = settings.providers
@@ -261,18 +273,26 @@ private fun resolveWorkerModel(
         .take(12)
         .joinToString(", ")
     val raw = input["model"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        ?: dispatchFail(
-            "model is required: no default exists. Name a worker model by id or exact display " +
-                "name, or \"self\". Configured models: $configured"
+    val resolved = when {
+        raw != null && raw.lowercase() == "self" -> fallback
+        raw != null -> {
+            val byId = runCatching { Uuid.parse(raw) }.getOrNull()?.let { settings.findModelById(it) }
+            byId ?: settings.providers
+                .flatMap { it.models }
+                .firstOrNull { it.displayName.lowercase() == raw.lowercase() }
+        } ?: dispatchFail("worker model \"$raw\" not found. Configured models: $configured")
+
+        configuredWorker != null -> settings.findModelById(configuredWorker)
+            ?: dispatchFail(
+                "this assistant's configured worker model no longer exists; pick a new one in " +
+                    "assistant settings or name a model in the dispatch"
+            )
+
+        else -> dispatchFail(
+            "no worker model: this assistant has none configured (Assistant > Basic > Sub Agent) " +
+                "and the dispatch didn't name one. Configured models: $configured"
         )
-    val resolved = if (raw.lowercase() == "self") {
-        fallback
-    } else {
-        val byId = runCatching { Uuid.parse(raw) }.getOrNull()?.let { settings.findModelById(it) }
-        byId ?: settings.providers
-            .flatMap { it.models }
-            .firstOrNull { it.displayName.lowercase() == raw.lowercase() }
-    } ?: dispatchFail("worker model \"$raw\" not found. Configured models: $configured")
+    }
     val providerSetting = resolved.findProvider(settings.providers)
         ?: dispatchFail("worker model \"${resolved.displayName}\" has no provider configured")
     if (!providerSetting.enabled) {
@@ -281,6 +301,11 @@ private fun resolveWorkerModel(
     return WorkerModel(resolved, providerSetting)
 }
 
+/**
+ * The built-in one-job playbook, used when the assistant has no override configured.
+ * A custom prompt from assistant settings REPLACES this entirely - including the
+ * return-shape line - so overrides should carry their own reporting rules.
+ */
 private fun childSystemPrompt(shape: String): String = buildString {
     appendLine("You are a sub-agent. You were dispatched with ONE job, stated in the user message. Do exactly that job and nothing else.")
     appendLine("Your final message is not conversation - it is the entire deliverable returned to the dispatching agent.")
