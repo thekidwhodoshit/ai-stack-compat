@@ -359,17 +359,17 @@ new = """                        valueRange = 0f..1f,
                         onClick = { workerListState.open() },
                     )
                 }
-                item(
+                formItem(
                     headlineContent = { Text("Worker thinking") },
-                    trailingContent = {
-                        ReasoningButton(
-                            reasoningLevel = assistant.subAgentReasoning,
-                            onUpdateReasoningLevel = { level ->
-                                onUpdate(assistant.copy(subAgentReasoning = level))
-                            }
-                        )
-                    },
-                )
+                    supportingContent = { Text("How much the sub-agent reasons before acting. Off is fastest and cheapest for mechanical jobs like copying files; higher levels earn their cost on judgment calls.") },
+                ) {
+                    ReasoningButton(
+                        reasoningLevel = assistant.subAgentReasoning,
+                        onUpdateReasoningLevel = { level ->
+                            onUpdate(assistant.copy(subAgentReasoning = level))
+                        }
+                    )
+                }
                 formItem(
                     headlineContent = { Text("Max steps") },
                     supportingContent = { Text("The most turns a sub-agent gets before it's stopped. Long jobs need more; small errands waste less on a runaway.") },
