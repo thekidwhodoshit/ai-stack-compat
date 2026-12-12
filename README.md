@@ -1,7 +1,7 @@
 # AIStack
 
 > **This repo is built with AI.** The patch scripts and Kotlin fragments here were
-> authored by an AI assistant (Claude) working with the operator, and every APK it
+> authored by an AI assistant working with the operator, and every APK it
 > produces is an AI application — an LLM client with a sub-agent delegation system.
 > Nothing ships blind: each patch is asserted at build time, and every release is
 > published alongside the exact script that made it.
