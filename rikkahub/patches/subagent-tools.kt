@@ -49,15 +49,18 @@ private val RETURN_SHAPES = setOf("answer", "verbatim", "full")
  * dispatching agent (or the operator) can audit exactly what the sub did without the
  * transcript ever entering the parent context.
  *
- * Approval model (operator decision 1b): the dispatch call itself is the approval moment.
- * This tool declares needsApproval = { true }, so mainline's existing approval UI asks
- * once per dispatch, with the brief and the granted tool list visible in the call's
- * input. Inside the child, every granted tool runs auto-approved - the toolset in the
- * approved input is the permission boundary, and nothing outside it is reachable.
- *
- * Worker model (operator decision 2, refined by the v2 UI): resolution order is
- * dispatch argument > assistant's configured worker (Assistant Basic page) > fail.
- * There is never a silent fallback to the parent's model; "self" names it explicitly.
+ * Approval model (operator decision 1b, refined by the auto-approve toggle): by default
+ * the dispatch call itself is the approval moment - this tool declares
+ * needsApproval = { true }, so mainline's existing approval UI asks once per dispatch,
+ * with the brief and the granted tool list visible in the call's input, and inside the
+ * child every granted tool runs auto-approved. When the operator turns on
+ * subAgentAutoApprove in assistant settings, dispatches run without the prompt - the
+ * toolset configured in settings is then the only permission boundary, and receipts
+ * plus transcripts are the audit layer. Worker model resolution: dispatch argument >
+ * assistant's configured worker > fail; never a silent fallback to the parent's model.
+ * Depth 1 (decision 3): the child never sees the dispatch tool, so it cannot spawn
+ * subs. Creating the tool also arms CompatCapture (apply-compat.sh edit 4) with the
+ * app's external files dir.
  */
 internal fun createSubAgentDispatchTool(
     settings: Settings,
@@ -148,7 +151,7 @@ internal fun createSubAgentDispatchTool(
                 required = listOf("brief"),
             )
         },
-        needsApproval = { true },
+        needsApproval = { !assistant.subAgentAutoApprove },
         execute = { input ->
             val obj = input.jsonObject
             val brief = obj["brief"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -387,7 +390,7 @@ private object SubAgentSupport : KoinComponent {
 
     /**
      * Capture dir in the app's EXTERNAL files dir, so termux (with storage access)
-     * can pull it without root: /sdcard/Android/data/me.rerere.rikkahub.compat/files/
+     * can pull it without root: /sdcard/Android/data/dev.aistack/files/
      */
     fun captureDirectory(): String {
         val context = appContext
