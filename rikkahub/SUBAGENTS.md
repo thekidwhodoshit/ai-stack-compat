@@ -1,8 +1,9 @@
 # RikkaHub mainline: sub-agent delegation — design brief
 
-Status: **design agreed, not implemented.** This file is the complete record of the
-discussion that produced the design, written to be self-contained: an implementer or
-another model should need nothing outside it. Written 2026-12-12.
+Status: **design agreed, decisions recorded 2026-12-12, not implemented.** This file is
+the complete record of the discussion that produced the design, written to be
+self-contained: an implementer or another model should need nothing outside it.
+Written 2026-12-12.
 
 ---
 
@@ -91,8 +92,8 @@ today; this is a genuine build.
 | Parameter | Meaning |
 | --- | --- |
 | `brief` | One job, stated small. The minimal text that makes a fresh context know its one task. |
-| `model` | Worker model override. Default worker model set per assistant (typically a free OpenRouter model). |
-| `tools` | Narrow allowed toolset for this job — read and/or write groups; SSH / workspace / shell for homelab work. Tool schemas are input tokens in the child's bootstrap and every child step, so narrow beats complete. |
+| `model` | The worker model. **No default: every dispatch names its worker explicitly** (or references a saved per-model subagent entry). If no worker model resolves, the dispatch fails with a readable error instead of silently using the parent's model. |
+| `tools` | The allowed toolset for this job — read and/or write groups; SSH / workspace / shell for homelab work. Tool schemas are input tokens in the child's bootstrap and every child step, so narrow beats complete. **This toolset is the child's permission boundary** (see §8.1). |
 | `return` | One of `full`, `verbatim`, `answer` (below). |
 
 **Return shapes**
@@ -113,11 +114,12 @@ Reviewing a receipt bills as cached input, not output.
 
 **Execution.** A nested run of mainline's own `AgentLoop` inside the dispatch tool's
 execute: fresh message list seeded with the sub's system prompt + brief, driven to
-completion, return shape applied, result becomes the tool output. Depth 1 in v1 (a sub
-cannot spawn subs). The child's transcript is preserved as the dispatch tool call's
-expandable detail — the operator's audit window for sub mistakes, reusing mainline's
-existing expandable tool-call UI. A free-tier rate-limit cap hit mid-job is a normal
-reported failure, not a crash.
+completion, return shape applied, result becomes the tool output. Depth 1: a sub cannot
+spawn subs. The child runs auto-approved **within its allowed toolset** (§8.1). The
+child's transcript is preserved as the dispatch tool call's expandable detail — the
+operator's audit window for sub mistakes, reusing mainline's existing expandable
+tool-call UI. A free-tier rate-limit cap hit mid-job is a normal reported failure, not a
+crash.
 
 **Threshold rule.** Delegate when the task's tool traffic will be big; do it inline when
 it is small. The dispatch overhead is a few thousand tokens once; if the task would have
@@ -137,7 +139,8 @@ produced ~300 tokens of tool output anyway, the brief alone costs more than the 
   (cached input), attacks the only part of the bill caching cannot touch.
 - **Model assignment policy:** transport writes, parent-authored writes, and all
   read/locate work → free sub, without concern. Sub-authored writes (brief carries only
-  requirements) → paid-cheap sub, with the receipt review as the safety net.
+  requirements) → paid-cheap sub, with the receipt review as the safety net. The worker
+  model is always named explicitly (§8.2).
 
 ## 7. Facts verified in mainline code (default branch, Dec 2026)
 
@@ -150,16 +153,25 @@ produced ~300 tokens of tool output anyway, the brief alone costs more than the 
   prompt / tools / second-to-last user message, TTL 5m/1h.
 - No sub-agent feature exists in mainline (tool registry has no dispatch; forks added
   theirs).
-- Pending verification before implementation: ChatService approval wiring (how child
-  approval requests reach the UI), assistant toolset composition (how `tools` maps onto
-  existing groups).
+- Pending verification before implementation: how tool approval states are set per tool
+  call (so a child can run auto-approved inside its toolset), and how assistant toolsets
+  compose (so the dispatch's `tools` maps onto existing groups).
 
-## 8. Open decisions (operator)
+## 8. Decisions (operator, 2026-12-12)
 
-1. **Child approvals** — recommended: child inherits the parent's approval rules; a
-   write still asks, same as today. Alternative: pre-authorized per dispatch.
-2. **Default worker model** — set once per assistant, overridable per dispatch.
-3. **Depth** — one level for v1.
+1. **Child approvals: pre-authorized per dispatch.** The main model or the operator
+   approves what the sub can and cannot do by setting the brief's allowed toolset; the
+   dispatch itself is the approval moment. Within the toolset the child runs unattended;
+   there is no per-call prompting from the child. The toolset is therefore the security
+   boundary and must be visible to the operator before the run starts. Honest limit of
+   this choice: the boundary caps blast radius but does not police behavior inside it —
+   content the child reads (e.g., a hostile page) could steer it to misuse tools it was
+   granted. Toolsets stay narrow and receipts exist partly for this reason.
+2. **Worker model: explicit, no default.** Every dispatch names its worker model, or
+   references a saved per-model subagent entry. There is no per-assistant and no global
+   fallback; an unresolvable worker fails the dispatch with a readable error.
+3. **Depth: one level.** A sub cannot spawn subs. Every audit trail is exactly two
+   levels deep: parent and child.
 
 ## 9. Shelved or ruled out (do not re-propose without new cause)
 
@@ -170,10 +182,11 @@ produced ~300 tokens of tool output anyway, the brief alone costs more than the 
   shelf, not confirmed needed by the operator's actual usage.
 - Full-return as the default return shape — courier (§4.5).
 - Porting the retired Moxw bug fixes — the bugs are fork artifacts, absent in mainline.
+- Recursive sub-agents — decided against (§8.3).
 
 ## 10. Build order
 
-1. This design document. *(this file)*
+1. This design document. *(this file, decisions recorded)*
 2. Unpark the vehicle: a `rikkahub` workflow — resolve newest mainline tag (plain semver,
    exclude `nightly`), checkout, apply `rikkahub/apply-compat.sh`, sign with the repo
    key, publish `rikkahub/<tag>-p<hash>` + SHA256SUMS + the `logs` branch sink. Nothing
