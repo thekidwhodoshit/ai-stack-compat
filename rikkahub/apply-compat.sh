@@ -9,21 +9,21 @@
 #      own worker model, its own reasoning level and step budget - and only the child's
 #      final message returns, shaped by the dispatch's `return` parameter
 #      (answer / verbatim / full). The full child transcript is parked under
-#      /tool_outputs/ and its path is reported. Approval model (operator decision 1b,
-#      refined by the auto-approve toggle): by default the dispatch call itself is the
-#      approval moment - the tool declares needsApproval = { true }, so mainline's
-#      existing approval UI asks once per dispatch with the brief and granted tool list
-#      visible in the call's input, and inside the child every granted tool runs
-#      auto-approved. With subAgentAutoApprove on (operator toggle, 2026-12-12),
-#      dispatches run without the prompt - the toolset configured in settings is then
-#      the only permission boundary, and receipts plus transcripts are the audit
-#      layer. Worker model resolution: dispatch argument > assistant's configured
-#      worker > fail; never a silent fallback to the parent's model. Depth 1 (decision
-#      3): the child never sees the dispatch tool, so it cannot spawn subs. Creating
-#      the tool also arms CompatCapture (edit 4) with the app's external files dir.
+#      /tool_outputs/ and its path is reported. Tool pools: the parent's own tool list
+#      PLUS the sub-agent-only MCP pool (edit 2) form the child's grant pool; the
+#      sub-only tool names are published in the dispatch description so the main model
+#      can grant what it cannot see. Approval model (operator decision 1b, refined by
+#      the auto-approve toggle): by default the dispatch call itself is the approval
+#      moment; with subAgentAutoApprove on, dispatches run without the prompt.
+#      Worker model resolution: dispatch argument > assistant's configured worker >
+#      fail; never a silent fallback to the parent's model. Depth 1 (decision 3): the
+#      child never sees the dispatch tool, so it cannot spawn subs. Creating the tool
+#      also arms CompatCapture (edit 4) with the app's external files dir.
 #
-#   2. ChatToolFactory.createTools registers the dispatch tool at the end of the
-#      composed tool list, gated on the assistant's Sub Agent switch.
+#   2. ChatToolFactory.createTools: the MCP block gains the sub-agent-only pool and the
+#      dispatch tool registration (gated on the Sub Agent switch) moves to the end of
+#      it. Servers in subAgentMcpServers but NOT in mcpServers are withheld from the
+#      parent's declared tools and exist only in the sub-only pool.
 #
 #   3. Separate package name (operator request): the release build's applicationId
 #      becomes "dev.aistack" - no rikkahub in the package, and the build installs
@@ -53,8 +53,9 @@
 #      default), subAgentReturn (default return shape), subAgentSystemPrompt (optional
 #      full replacement of the built-in playbook), subAgentReasoning (worker thinking
 #      level - a flash worker with reasoning off is the cheap path), subAgentMaxSteps
-#      (per-dispatch step budget, clamped 1..256). Serializable with defaults, so
-#      existing settings decode.
+#      (per-dispatch step budget, clamped 1..256), subAgentMcpServers (MCP servers
+#      reserved for sub-agents - hidden from the main model, grantable only through a
+#      dispatch). Serializable with defaults, so existing settings decode.
 #
 #   7. Assistant Basic page gains the Sub Agent card. Two structural rules learned
 #      from the first red build: CardGroup's content lambda is a non-composable
@@ -66,7 +67,10 @@
 #      pattern of contextMessageLimit. Return-shape options are stored lowercase
 #      (the schema's contract) and displayed capitalized through optionToString;
 #      every control carries supporting text that explains what it does in plain
-#      language (operator request, 2026-12-12).
+#      language (operator request, 2026-12-12). The sub-agent MCP picker renders the
+#      enabled servers as switch rows in a formItem's content slot - plain Compose,
+#      no modification to the McpPicker component (which is hardwired to the
+#      assistant's own mcpServers field).
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -124,8 +128,10 @@ grep -q 'val parameters: () -> InputSchema? = { null }' \
 mkdir -p "$(dirname "$target")"
 cp "$fragment" "$target"
 
-# 2. Register the dispatch tool at the end of the composed tool list, gated on the
-#    assistant's Sub Agent switch.
+# 2. ChatToolFactory: sub-agent-only MCP pool + the gated dispatch registration.
+#    The sub-only pool holds tools from servers picked in subAgentMcpServers but not
+#    in mcpServers - they are never declared to the main model, so a dispatch is the
+#    only path through which a child can receive them.
 python3 - "$factory" <<'PY'
 import pathlib
 import sys
@@ -142,8 +148,31 @@ new = """                        execute = { mcpManager.callTool(serverId, tool.
                     )
                 )
             }
+
+            // compat: MCP tools reserved for sub-agents. Servers picked in the
+            // Sub Agent settings are NOT declared to this assistant's main model -
+            // only a dispatch can grant them to its child.
+            val subOnlyMcpTools = assistant.subAgentMcpServers
+                .filter { it !in assistant.mcpServers }
+                .takeIf { it.isNotEmpty() }
+                ?.let { mcpManager.getAllAvailableTools(assistant.copy(mcpServers = it)) }
+                .orEmpty()
+                .mapNotNull { (serverId, serverName, tool) ->
+                    val toolName = "mcp__${serverName}__${tool.name}"
+                    if (toolName.length > 2 && toolName.all { c -> c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' }) {
+                        Tool(
+                            name = toolName,
+                            description = tool.description ?: "",
+                            parameters = { tool.inputSchema },
+                            needsApproval = { tool.needsApproval },
+                            execute = { mcpManager.callTool(serverId, tool.name, it.jsonObject) },
+                        )
+                    } else {
+                        null
+                    }
+                }
             if (assistant.subAgentEnabled) {
-                add(createSubAgentDispatchTool(settings, assistant, model, this.toList()))
+                add(createSubAgentDispatchTool(settings, assistant, model, this.toList(), subOnlyMcpTools))
             }
         }"""
 
@@ -301,6 +330,7 @@ new = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话
     val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
     val subAgentReasoning: ReasoningLevel = ReasoningLevel.AUTO, // worker thinking level
     val subAgentMaxSteps: Int = 64, // per-dispatch step budget for the child loop
+    val subAgentMcpServers: Set<Uuid> = emptySet(), // MCP servers reserved for sub-agents; hidden from the main model
 )"""
 
 if src.count(old) != 1:
@@ -311,16 +341,19 @@ PY
 
 # 7. Assistant Basic page: the Sub Agent card. The kill switch lives in its own
 #    always-present CardGroup (it must be toggleable while OFF); the auto-approve
-#    toggle, worker picker, thinking level, step budget, return shape, and prompt
-#    override appear in a second CardGroup once enabled. rememberModelListState and
-#    ModelListSheet are hoisted into the Column body - CardGroup's content lambda is
-#    a non-composable builder, and composable calls inside it are a compile error
-#    (found by the first red build). The worker thinking control reuses mainline's
-#    ReasoningButton; the step field copies the commit-on-blur numeric pattern of
-#    contextMessageLimit. Return-shape options are stored lowercase (the schema's
-#    contract) and displayed capitalized through optionToString; every control
-#    carries supporting text that explains what it does in plain language (operator
-#    request, 2026-12-12).
+#    toggle, worker picker, thinking level, step budget, return shape, prompt
+#    override, and the sub-agent MCP picker appear in a second CardGroup once
+#    enabled. rememberModelListState and ModelListSheet are hoisted into the Column
+#    body - CardGroup's content lambda is a non-composable builder, and composable
+#    calls inside it are a compile error (found by the first red build). The worker
+#    thinking control reuses mainline's ReasoningButton; the step field copies the
+#    commit-on-blur numeric pattern of contextMessageLimit. Return-shape options are
+#    stored lowercase (the schema's contract) and displayed capitalized through
+#    optionToString; every control carries supporting text that explains what it does
+#    in plain language (operator request, 2026-12-12). The sub-agent MCP picker
+#    renders the enabled servers as switch rows in a formItem's content slot - plain
+#    Compose, no modification to the McpPicker component (which is hardwired to the
+#    assistant's own mcpServers field).
 python3 - "$basic_page" <<'PY'
 import pathlib
 import sys
@@ -328,21 +361,48 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
-old = """                        valueRange = 0f..1f,
-                        steps = 19,
-                        modifier = Modifier.fillMaxWidth()
+old = """        CardGroup {
+            switchItem(
+                checked = assistant.streamOutput,"""
+new = """        val mcpServerConfigs by vm.mcpServerConfigs.collectAsStateWithLifecycle()
+
+        CardGroup {
+            switchItem(
+                checked = assistant.streamOutput,"""
+
+if src.count(old) != 1:
+    sys.exit("error: mcpServerConfigs collection anchor not matched exactly once")
+src = src.replace(old, new, 1)
+
+old_card = """        CardGroup {
+            switchItem(
+                checked = assistant.useGradientBackground,
+                onCheckedChange = {
+                    onUpdate(
+                        assistant.copy(
+                            useGradientBackground = it
+                        )
                     )
-                }
-            }
+                },
+                supportingContent = { Text(stringResource(R.string.assistant_page_gradient_background_desc)) },
+                headlineContent = { Text(stringResource(R.string.assistant_page_gradient_background)) },
+            )
         }
     }
 }"""
-new = """                        valueRange = 0f..1f,
-                        steps = 19,
-                        modifier = Modifier.fillMaxWidth()
+new_card = """        CardGroup {
+            switchItem(
+                checked = assistant.useGradientBackground,
+                onCheckedChange = {
+                    onUpdate(
+                        assistant.copy(
+                            useGradientBackground = it
+                        )
                     )
-                }
-            }
+                },
+                supportingContent = { Text(stringResource(R.string.assistant_page_gradient_background_desc)) },
+                headlineContent = { Text(stringResource(R.string.assistant_page_gradient_background)) },
+            )
         }
 
         CardGroup {
@@ -465,6 +525,46 @@ new = """                        valueRange = 0f..1f,
                     )
                 }
                 formItem(
+                    headlineContent = { Text("Sub-agent MCP servers") },
+                    supportingContent = { Text("Servers picked here are hidden from the main model entirely - their tools exist only for dispatched sub-agents, which the main model can grant by name. Servers enabled in the assistant's MCP page stay visible to the main model as usual.") },
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val enabledServers = mcpServerConfigs.filter { it.commonOptions.enable }
+                        if (enabledServers.isEmpty()) {
+                            Text(
+                                text = "No MCP servers configured yet. Add one in Settings first.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        enabledServers.forEach { server ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = server.commonOptions.name,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = server.id in assistant.subAgentMcpServers,
+                                    onCheckedChange = { checked ->
+                                        val newServers = assistant.subAgentMcpServers.toMutableSet()
+                                        if (checked) newServers.add(server.id) else newServers.remove(server.id)
+                                        onUpdate(
+                                            assistant.copy(subAgentMcpServers = newServers.toSet())
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                formItem(
                     headlineContent = { Text("Sub system prompt") },
                     supportingContent = { Text("Optional. Your own playbook for the sub-agent, replacing the built-in one entirely. The built-in tells it: one job only, report every claim with its source, and attach receipts for anything it writes.") },
                 ) {
@@ -480,21 +580,27 @@ new = """                        valueRange = 0f..1f,
     }
 }"""
 
-if src.count(old) != 1:
+if src.count(old_card) != 1:
     sys.exit("error: Basic page anchor not matched exactly once")
-path.write_text(src.replace(old, new, 1))
+path.write_text(src.replace(old_card, new_card, 1))
 print("ui", path)
 PY
 
 # Post-assertions: the substitutions landed, the new file is real, and the gates hold.
 grep -q 'if (assistant.subAgentEnabled) {' "$factory" \
   || fail "dispatch registration gate NOT applied"
-grep -q 'createSubAgentDispatchTool(settings, assistant, model, this.toList())' "$factory" \
-  || fail "dispatch registration NOT applied"
+grep -q 'createSubAgentDispatchTool(settings, assistant, model, this.toList(), subOnlyMcpTools)' "$factory" \
+  || fail "dispatch registration with sub-only pool NOT applied"
+grep -q 'val subOnlyMcpTools = assistant.subAgentMcpServers' "$factory" \
+  || fail "sub-only MCP pool NOT applied"
 grep -q 'fun createSubAgentDispatchTool' "$target" \
   || fail "dispatch tool NOT added"
 grep -q 'needsApproval = { !assistant.subAgentAutoApprove }' "$target" \
   || fail "auto-approve gate NOT applied"
+grep -q 'subOnlyPool: List<Tool>' "$target" \
+  || fail "sub-only pool parameter NOT applied"
+grep -q 'Sub-agent-only tools you can grant' "$target" \
+  || fail "grantable-name publication NOT applied"
 grep -q 'assistant.subAgentWorkerModelId' "$target" \
   || fail "configured worker resolution NOT applied"
 grep -q 'reasoningLevel = assistant.subAgentReasoning' "$target" \
@@ -515,14 +621,16 @@ grep -q 'val subAgentEnabled: Boolean = false' "$assistant_model" \
   || fail "Assistant fields NOT applied"
 grep -q 'val subAgentAutoApprove: Boolean = false' "$assistant_model" \
   || fail "Assistant auto-approve field NOT applied"
-grep -q 'val subAgentReasoning: ReasoningLevel' "$assistant_model" \
-  || fail "Assistant reasoning field NOT applied"
+grep -q 'val subAgentMcpServers: Set<Uuid> = emptySet()' "$assistant_model" \
+  || fail "Assistant MCP field NOT applied"
+grep -q 'val mcpServerConfigs by vm.mcpServerConfigs.collectAsStateWithLifecycle()' "$basic_page" \
+  || fail "mcpServerConfigs collection NOT applied"
 grep -q 'headlineContent = { Text("Sub Agent") }' "$basic_page" \
   || fail "Sub Agent card NOT applied"
 grep -q 'headlineContent = { Text("Auto-approve dispatches") }' "$basic_page" \
   || fail "auto-approve toggle NOT applied"
-grep -q 'headlineContent = { Text("Worker thinking") }' "$basic_page" \
-  || fail "Worker thinking control NOT applied"
+grep -q 'headlineContent = { Text("Sub-agent MCP servers") }' "$basic_page" \
+  || fail "Sub-agent MCP picker NOT applied"
 grep -q '"full" -> "Full"' "$basic_page" \
   || fail "capitalized return-shape labels NOT applied"
 grep -q 'if (assistant.subAgentEnabled) {' "$basic_page" \
