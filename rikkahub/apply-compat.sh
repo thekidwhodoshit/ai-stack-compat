@@ -57,20 +57,21 @@
 #      reserved for sub-agents - hidden from the main model, grantable only through a
 #      dispatch). Serializable with defaults, so existing settings decode.
 #
-#   7. Assistant Basic page gains the Sub Agent card. Two structural rules learned
-#      from the first red build: CardGroup's content lambda is a non-composable
-#      builder - composable calls (rememberModelListState, ModelListSheet) must be
-#      hoisted OUT of it into the Column body - and the kill switch must be visible
-#      while OFF, so the switch lives in its own always-present CardGroup and the
-#      rest appears under it once enabled. The worker thinking control reuses
-#      mainline's ReasoningButton; the step field copies the commit-on-blur numeric
-#      pattern of contextMessageLimit. Return-shape options are stored lowercase
-#      (the schema's contract) and displayed capitalized through optionToString;
-#      every control carries supporting text that explains what it does in plain
-#      language (operator request, 2026-12-12). The sub-agent MCP picker renders the
-#      enabled servers as switch rows in a formItem's content slot - plain Compose,
-#      no modification to the McpPicker component (which is hardwired to the
-#      assistant's own mcpServers field).
+#   7. Assistant Basic page gains the Sub Agent card. Three structural rules learned
+#      from red builds: CardGroup's content lambda is a non-composable builder -
+#      composable calls (rememberModelListState, ModelListSheet, collectAsState) must
+#      be hoisted OUT of it into the Column/composable body; the kill switch must be
+#      visible while OFF, so the switch lives in its own always-present CardGroup; and
+#      anchors must come from the fetched file, never from remembered structure (the
+#      second red build anchored on a CardGroup shape that only existed in memory).
+#      The worker thinking control reuses mainline's ReasoningButton; the step field
+#      copies the commit-on-blur numeric pattern of contextMessageLimit. Return-shape
+#      options are stored lowercase (the schema's contract) and displayed capitalized
+#      through optionToString; every control carries supporting text that explains
+#      what it does in plain language (operator request, 2026-12-12). The sub-agent
+#      MCP picker renders the enabled servers as switch rows in a formItem's content
+#      slot - plain Compose, no modification to the McpPicker component (which is
+#      hardwired to the assistant's own mcpServers field).
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -339,13 +340,12 @@ path.write_text(src.replace(old, new, 1))
 print("settings", path)
 PY
 
-# 7. Assistant Basic page: the Sub Agent card. The kill switch lives in its own
-#    always-present CardGroup (it must be toggleable while OFF); the auto-approve
-#    toggle, worker picker, thinking level, step budget, return shape, prompt
-#    override, and the sub-agent MCP picker appear in a second CardGroup once
-#    enabled. rememberModelListState and ModelListSheet are hoisted into the Column
-#    body - CardGroup's content lambda is a non-composable builder, and composable
-#    calls inside it are a compile error (found by the first red build). The worker
+# 7. Assistant Basic page: the Sub Agent card. THREE structural rules from red
+#    builds: composable calls (rememberModelListState, ModelListSheet,
+#    collectAsStateWithLifecycle) are hoisted into the composable body next to
+#    modelListState - CardGroup's content lambda is a non-composable builder; the
+#    kill switch lives in its own always-present CardGroup; and every anchor is taken
+#    from the fetched upstream file, never from remembered structure. The worker
 #    thinking control reuses mainline's ReasoningButton; the step field copies the
 #    commit-on-blur numeric pattern of contextMessageLimit. Return-shape options are
 #    stored lowercase (the schema's contract) and displayed capitalized through
@@ -361,48 +361,41 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
-old = """        CardGroup {
-            switchItem(
-                checked = assistant.streamOutput,"""
-new = """        val mcpServerConfigs by vm.mcpServerConfigs.collectAsStateWithLifecycle()
+# 7a. Collect the MCP server configs in composable context, next to the chat
+#     model's list state - NOT inside a CardGroup builder.
+old_collect = """    val modelListState = rememberModelListState(
+        modelId = assistant.chatModelId,
+        providers = providers,
+        type = ModelType.CHAT,
+    )"""
+new_collect = """    val mcpServerConfigs by vm.mcpServerConfigs.collectAsStateWithLifecycle()
+    val modelListState = rememberModelListState(
+        modelId = assistant.chatModelId,
+        providers = providers,
+        type = ModelType.CHAT,
+    )"""
 
-        CardGroup {
-            switchItem(
-                checked = assistant.streamOutput,"""
-
-if src.count(old) != 1:
+if src.count(old_collect) != 1:
     sys.exit("error: mcpServerConfigs collection anchor not matched exactly once")
-src = src.replace(old, new, 1)
+src = src.replace(old_collect, new_collect, 1)
 
-old_card = """        CardGroup {
-            switchItem(
-                checked = assistant.useGradientBackground,
-                onCheckedChange = {
-                    onUpdate(
-                        assistant.copy(
-                            useGradientBackground = it
-                        )
+# 7b. The Sub Agent cards, anchored on the opacity slider's tail - text verified
+#     against the 3.4.0 file.
+old_card = """                        valueRange = 0f..1f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                },
-                supportingContent = { Text(stringResource(R.string.assistant_page_gradient_background_desc)) },
-                headlineContent = { Text(stringResource(R.string.assistant_page_gradient_background)) },
-            )
+                }
+            }
         }
     }
 }"""
-new_card = """        CardGroup {
-            switchItem(
-                checked = assistant.useGradientBackground,
-                onCheckedChange = {
-                    onUpdate(
-                        assistant.copy(
-                            useGradientBackground = it
-                        )
+new_card = """                        valueRange = 0f..1f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                },
-                supportingContent = { Text(stringResource(R.string.assistant_page_gradient_background_desc)) },
-                headlineContent = { Text(stringResource(R.string.assistant_page_gradient_background)) },
-            )
+                }
+            }
         }
 
         CardGroup {
