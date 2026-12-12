@@ -1,9 +1,10 @@
 # RikkaHub mainline: sub-agent delegation — design brief
 
-Status: **design agreed, decisions recorded 2026-12-12, not implemented.** This file is
-the complete record of the discussion that produced the design, written to be
-self-contained: an implementer or another model should need nothing outside it.
-Written 2026-12-12.
+Status: **shipped.** Decisions recorded 2026-12-12; the feature landed the same day and
+ships as release `rikkahub/3.3.4-pc9aae65c` (mainline tag 3.3.4, patch id from
+`rikkahub/apply-compat.sh` + `rikkahub/patches/*`, green build, signed with this repo's
+key). This file remains the complete record of the design and the discussion that
+produced it. Written 2026-12-12.
 
 ---
 
@@ -19,6 +20,8 @@ Written 2026-12-12.
   releases. A feature lands as **anchored, asserted edits** in `rikkahub/apply-compat.sh`
   and ships as a release tagged `rikkahub/<upstream-tag>-p<8-hex-of-patch-hash>`, signed
   with this repo's key, built by a workflow that resolves the newest upstream tag.
+  The hash covers the patch script and its fragments only — documentation edits do not
+  trigger a rebuild.
 - The previous `rikkahub/` line (the "Moxw line") patched the Pure fork's `-moxw` tags
   with six fork-specific bug fixes. It was retired on 2026-12-12: those bugs are fork
   artifacts and mainline has none of them. Its releases remain as history.
@@ -48,6 +51,11 @@ observed directly:
   no cache directives, which DeepSeek does not need. **No caching feature is required.**
 - **Compaction.** Mainline already has manual *and* automatic context compression
   (`SessionActivity.Compressing`, `autoCompressedReplyId`). Not a gap.
+- **Tool-output budget.** Mainline already caps tool output at 32KB with a 4KB preview,
+  spills the full text to `/tool_outputs/<uuid>.txt`, and reports the path with
+  `cat`/`grep` instructions (`ChatToolFactory.truncateOutput`, applied to every tool
+  when the workspace has a rootfs). This is most of the old "tool result budget" idea,
+  already shipped upstream. Not a gap.
 - **Ruled out by design:** session-addressed chaining (OpenAI Responses API
   `previous_response_id`). It stores the conversation server-side as the provider's copy,
   which breaks message editing, regeneration, forking, and mid-conversation provider
@@ -84,17 +92,20 @@ This is the core of the idea. Each step is load-bearing.
 
 ## 5. The feature
 
-A `dispatch` tool in the main conversation's toolset. Mainline has no sub-agent feature
-today; this is a genuine build.
+A `dispatch_subagent` tool in the main conversation's toolset. Shipped as
+`app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt` (from
+`rikkahub/patches/subagent-tools.kt`), registered by one asserted line at the end of
+`ChatToolFactory.createTools`, riding behind the factory's existing output-truncation
+wrapper like any other tool.
 
 **Dispatch parameters**
 
 | Parameter | Meaning |
 | --- | --- |
 | `brief` | One job, stated small. The minimal text that makes a fresh context know its one task. |
-| `model` | The worker model. **No default: every dispatch names its worker explicitly** (or references a saved per-model subagent entry). If no worker model resolves, the dispatch fails with a readable error instead of silently using the parent's model. |
-| `tools` | The allowed toolset for this job — read and/or write groups; SSH / workspace / shell for homelab work. Tool schemas are input tokens in the child's bootstrap and every child step, so narrow beats complete. **This toolset is the child's permission boundary** (see §8.1). |
-| `return` | One of `full`, `verbatim`, `answer` (below). |
+| `model` | The worker model. **No default: every dispatch names its worker explicitly** — id, exact display name, or `self` for the dispatching conversation's own model. An unresolvable name fails with a readable list of configured models. |
+| `tools` | The allowed toolset — exact tool names from the parent's own list; omitted grants everything except the dispatch tool. Tool schemas are input tokens in the child's bootstrap and every child step, so narrow beats complete. **This toolset is the child's permission boundary.** |
+| `return` | `answer` (default), `verbatim`, or `full` (below). |
 
 **Return shapes**
 
@@ -104,22 +115,25 @@ today; this is a genuine build.
 - `verbatim` — located block(s) with **file path + line numbers**. The sub is trusted to
   find and copy, not to interpret; location errors are checkable by line number.
 - `answer` — the answer, where **every factual claim carries the verbatim quote that
-  backs it**, plus a **pointer**: the full output is parked to a workspace file and the
-  parent can pull slices on demand. For one-shot work.
+  backs it**. For one-shot work.
 
-**Writes carry receipts.** Every mutation returns what it put on disk (diff or full
-content) plus the command log. The brief pins the exact destination path. The residual
-risk a receipt does not cover is a wrong destination, which the brief's path removes.
-Reviewing a receipt bills as cached input, not output.
+**Writes carry receipts.** The child's system prompt requires every mutation to end the
+report with what was written (content or diff) and the command(s) run. The brief pins the
+exact destination path. Reviewing a receipt bills as cached input, not output.
 
-**Execution.** A nested run of mainline's own `AgentLoop` inside the dispatch tool's
-execute: fresh message list seeded with the sub's system prompt + brief, driven to
-completion, return shape applied, result becomes the tool output. Depth 1: a sub cannot
-spawn subs. The child runs auto-approved **within its allowed toolset** (§8.1). The
-child's transcript is preserved as the dispatch tool call's expandable detail — the
-operator's audit window for sub mistakes, reusing mainline's existing expandable
-tool-call UI. A free-tier rate-limit cap hit mid-job is a normal reported failure, not a
-crash.
+**Transcript.** The child's full transcript is parked to
+`/tool_outputs/subagent-<uuid>.md` and its path is reported in the tool output — the
+operator's audit window, without the transcript ever entering the parent context.
+(Design originally said "expandable detail in the tool call UI"; parking to a file is the
+shipped v1 — it composes with the pointer pattern and costs no UI code.)
+
+**Execution facts (as built).** A nested `runAgent` inside the dispatch tool's execute:
+non-streaming, `maxSteps = 64`, a minimal `prepareStep` hook that only supplies the
+worker model's `TextGenerationParams`. Depth 1 is physical: the child's grant pool is the
+parent's tool list minus the dispatch tool, so a sub cannot spawn subs. The child runs
+auto-approved (`needsApproval` forced false on every granted tool); refusal paths (blank
+brief, unknown worker, no matching tools) throw, and the loop turns them into readable
+tool-error output.
 
 **Threshold rule.** Delegate when the task's tool traffic will be big; do it inline when
 it is small. The dispatch overhead is a few thousand tokens once; if the task would have
@@ -145,31 +159,38 @@ produced ~300 tokens of tool output anyway, the brief alone costs more than the 
 ## 7. Facts verified in mainline code (default branch, Dec 2026)
 
 - `AgentLoop` (ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt): tool outputs go
-  straight into message parts; no truncation, no budget; approval gating, maxSteps,
-  retry, notice expansion all exist.
-- `Assistant` has `contextMessageLimit` (message-count truncation) and `maxTokens`
-  (output cap). No tool-result budget of any kind.
+  straight into message parts; approval gating, maxSteps, retry, notice expansion all
+  exist. `runAgent(request, hooks): Flow<AgentEvent>` is a standalone, nestable entry
+  point.
+- `Tool` is a data class: `needsApproval: (JsonElement) -> Boolean = { false }` (default
+  off — only tools that opt in prompt), `parameters: () -> InputSchema?`,
+  `systemPrompt`, `execute`. Copy-with-override is the delegation mechanism.
+- `ChatToolFactory.createTools` composes memory + search + local + conversation +
+  workspace + skills + MCP tools per run, then wraps every tool with the 32KB
+  output-truncation/spill wrapper (§3).
 - Claude provider: `promptCaching` toggle, default **false**, breakpoints on system
   prompt / tools / second-to-last user message, TTL 5m/1h.
-- No sub-agent feature exists in mainline (tool registry has no dispatch; forks added
-  theirs).
-- Pending verification before implementation: how tool approval states are set per tool
-  call (so a child can run auto-approved inside its toolset), and how assistant toolsets
-  compose (so the dispatch's `tools` maps onto existing groups).
+- No sub-agent feature existed in mainline (tool registry had no dispatch; the forks
+  added theirs) until this feature shipped.
+- Pending verification before implementation (now done): tool approval states
+  (verified: data-class default false, copy-with-override works) and toolset composition
+  (verified: single composition point, one registration anchor).
 
 ## 8. Decisions (operator, 2026-12-12)
 
 1. **Child approvals: pre-authorized per dispatch.** The main model or the operator
-   approves what the sub can and cannot do by setting the brief's allowed toolset; the
-   dispatch itself is the approval moment. Within the toolset the child runs unattended;
-   there is no per-call prompting from the child. The toolset is therefore the security
-   boundary and must be visible to the operator before the run starts. Honest limit of
-   this choice: the boundary caps blast radius but does not police behavior inside it —
-   content the child reads (e.g., a hostile page) could steer it to misuse tools it was
-   granted. Toolsets stay narrow and receipts exist partly for this reason.
-2. **Worker model: explicit, no default.** Every dispatch names its worker model, or
-   references a saved per-model subagent entry. There is no per-assistant and no global
-   fallback; an unresolvable worker fails the dispatch with a readable error.
+   approves what the sub can and cannot do by approving the dispatch itself — the tool
+   declares `needsApproval = { true }`, so mainline's existing approval UI asks once per
+   dispatch with the brief and granted tool list visible in the call's input. Within the
+   toolset the child runs unattended; there is no per-call prompting from the child. The
+   toolset is therefore the security boundary and is visible before the run starts.
+   Honest limit of this choice: the boundary caps blast radius but does not police
+   behavior inside it — content the child reads (e.g., a hostile page) could steer it to
+   misuse tools it was granted. Toolsets stay narrow and receipts exist partly for this
+   reason.
+2. **Worker model: explicit, no default.** Every dispatch names its worker model (or
+   `self`). There is no per-assistant and no global fallback; an unresolvable worker
+   fails the dispatch with a readable error.
 3. **Depth: one level.** A sub cannot spawn subs. Every audit trail is exactly two
    levels deep: parent and child.
 
@@ -177,21 +198,22 @@ produced ~300 tokens of tool output anyway, the brief alone costs more than the 
 
 - Prompt-caching feature — already working for the operator (§3).
 - Compaction work — mainline has it (§3).
+- Tool-result budget / spill / pager (the old "moxw feature list") — mainline already
+  ships the 32KB gate with spill and pager (§3); nothing left to port.
 - Session chaining — breaks core rikkahub behaviors (§3).
-- Tool-result budget / spill / pager (the old "moxw feature list") — plausible, on the
-  shelf, not confirmed needed by the operator's actual usage.
 - Full-return as the default return shape — courier (§4.5).
 - Porting the retired Moxw bug fixes — the bugs are fork artifacts, absent in mainline.
 - Recursive sub-agents — decided against (§8.3).
 
 ## 10. Build order
 
-1. This design document. *(this file, decisions recorded)*
-2. Unpark the vehicle: a `rikkahub` workflow — resolve newest mainline tag (plain semver,
-   exclude `nightly`), checkout, apply `rikkahub/apply-compat.sh`, sign with the repo
-   key, publish `rikkahub/<tag>-p<hash>` + SHA256SUMS + the `logs` branch sink. Nothing
-   can ship without it.
-3. The feature as anchored, asserted edits in `rikkahub/apply-compat.sh`; the first run
-   of the patched source is the vehicle's first build.
-4. After landing: compare OpenRouter per-turn token/cost on a multi-tool turn before and
-   after, to confirm the saving is real on the operator's own traffic.
+1. This design document. *(done)*
+2. The vehicle: `rikkahub.yml` — newest mainline semver tag (excluding `nightly`),
+   checkout, `rikkahub/apply-compat.sh`, repo-key signing, release
+   `rikkahub/<tag>-p<hash>` + SHA256SUMS + mapping.txt + the `logs` branch sink.
+   *(done — first green run 2026-12-12, `rikkahub/3.3.4-p3539c7a6`, unpatched)*
+3. The feature as anchored, asserted edits. *(done — `rikkahub/3.3.4-pc9aae65c`, green)*
+4. Remaining: runtime verification on the operator's device — first real dispatch
+   (approval prompt shows brief + toolset; sub runs; return arrives shaped; transcript
+   readable at `/tool_outputs/`) — and the OpenRouter per-turn token/cost comparison
+   before/after, to confirm the saving is real on the operator's own traffic.
