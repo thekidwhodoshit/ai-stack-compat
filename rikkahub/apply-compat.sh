@@ -15,7 +15,8 @@
 #      input, and inside the child every granted tool runs auto-approved. No default
 #      worker model exists (decision 2); the dispatch must name one, and an unknown name
 #      fails with the list of configured models. Depth 1 (decision 3): the child never
-#      sees the dispatch tool, so it cannot spawn subs.
+#      sees the dispatch tool, so it cannot spawn subs. Creating the tool also arms
+#      CompatCapture (below) with the app's external files dir.
 #
 #   2. ChatToolFactory.createTools registers the dispatch tool at the end of the
 #      composed tool list, so it exists for every assistant and rides behind the
@@ -25,6 +26,15 @@
 #      applicationIdSuffix ".compat", so this build installs ALONGSIDE the official
 #      app - no uninstall dance, and A/B testing is side by side. The workflow's
 #      google-services placeholder names the suffixed package to match.
+#
+#   4. CompatCapture debug aid (operator request): release builds deliberately log
+#      neither request nor response bodies (RequestLog.kt gates on BuildConfig.DEBUG),
+#      so a provider rejection like "Invalid request" carries no diagnosis. The ai
+#      module gains a public CompatCapture sink; ChatCompletionsAPI dumps the FULL
+#      request and response bodies there on every failed call - failure-triggered
+#      only, so successful requests cost nothing; written to the directory the
+#      dispatch tool armed (app external files dir, pullable by termux), rotated at
+#      20MB. Logcat never truncates what the file already holds.
 #
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
@@ -37,6 +47,8 @@ root="${1:-.}"
 here="$(cd "$(dirname "$0")" && pwd)"
 factory="$root/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt"
 build_file="$root/app/build.gradle.kts"
+requestlog="$root/ai/src/main/java/me/rerere/ai/util/RequestLog.kt"
+chatapi="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ChatCompletionsAPI.kt"
 fragment="$here/patches/subagent-tools.kt"
 target="$root/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt"
 
@@ -54,6 +66,8 @@ grep -q 'flavorDimensions += "distribution"' "$build_file" \
 
 [ -f "$factory" ] || fail "missing $factory"
 [ -f "$fragment" ] || fail "missing $fragment"
+[ -f "$requestlog" ] || fail "missing $requestlog"
+[ -f "$chatapi" ] || fail "missing $chatapi"
 
 # The child loop rides on these exact shapes in the ai module; if upstream changes
 # them, the fragment must be rewritten against the new tag, not patched over.
@@ -123,8 +137,92 @@ path.write_text(src.replace(old, new, 1))
 print("suffixed", path)
 PY
 
-# Post-assertions: the substitutions landed, the new file is real, and the approval
-# gate is set.
+# 4a. CompatCapture sink in the ai module's logging file. Appended at EOF; public so
+#     the app module can arm it. Fully-qualified java.io.File - no import needed.
+cat >> "$requestlog" <<'KT'
+
+/**
+ * Compat build debug aid (rikkahub/apply-compat.sh edit 4): failed provider requests
+ * are dumped here - full request and response bodies, untruncated - because release
+ * builds log neither (the functions above gate on BuildConfig.DEBUG, and logcat
+ * truncates long lines anyway). Failure-triggered only: successful requests cost
+ * nothing. The directory is armed once by the app layer; the provider layer writes.
+ */
+object CompatCapture {
+    @Volatile
+    var directory: String? = null
+
+    fun dump(tag: String, label: String, content: () -> String) {
+        val dirPath = directory ?: return
+        runCatching {
+            val dir = java.io.File(dirPath)
+            if (!dir.exists()) dir.mkdirs()
+            val file = java.io.File(dir, "compat-failures.log")
+            file.appendText(
+                "\n===== $tag / $label / ${System.currentTimeMillis()} =====\n" +
+                    content() +
+                    "\n"
+            )
+            if (file.length() > 20_000_000L) {
+                val rolled = java.io.File(dir, "compat-failures.log.1")
+                if (rolled.exists()) rolled.delete()
+                file.renameTo(rolled)
+            }
+        }
+    }
+}
+KT
+grep -q 'object CompatCapture' "$requestlog" || fail "CompatCapture sink NOT added"
+
+# 4b. ChatCompletionsAPI: dump the full request + response bodies on failure.
+python3 - "$chatapi" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+# the import, kept in the file's sorted import block
+old_import = "import me.rerere.ai.util.configureReferHeaders"
+new_import = "import me.rerere.ai.util.CompatCapture\nimport me.rerere.ai.util.configureReferHeaders"
+if src.count(old_import) != 1:
+    sys.exit("error: import anchor not matched exactly once")
+src = src.replace(old_import, new_import, 1)
+
+# generateText: the non-streaming path
+old_gen = """        val response = client.newCall(request).await()
+        if (!response.isSuccessful) {
+            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
+        }"""
+new_gen = """        val response = client.newCall(request).await()
+        if (!response.isSuccessful) {
+            val errorBody = response.body?.string()
+            CompatCapture.dump(TAG, "generateText http ${response.code}", {
+                "request=${json.encodeToString(requestBody)}\\nresponse=$errorBody"
+            })
+            throw Exception("Failed to get response: ${response.code} $errorBody")
+        }"""
+if src.count(old_gen) != 1:
+    sys.exit("error: generateText failure anchor not matched exactly once")
+src = src.replace(old_gen, new_gen, 1)
+
+# streamText: the SSE failure handler; requestBody is in scope in this closure
+old_stream = """                val bodyRaw = response?.body?.stringSafe()
+                try {"""
+new_stream = """                val bodyRaw = response?.body?.stringSafe()
+                CompatCapture.dump(TAG, "streamText onFailure http ${response?.code}", {
+                    "request=${json.encodeToString(requestBody)}\\nresponse=$bodyRaw"
+                })
+                try {"""
+if src.count(old_stream) != 1:
+    sys.exit("error: streamText onFailure anchor not matched exactly once")
+src = src.replace(old_stream, new_stream, 1)
+
+path.write_text(src)
+print("captured", path)
+PY
+
+# Post-assertions: the substitutions landed, the new file is real, and the gates hold.
 grep -q 'add(createSubAgentDispatchTool(settings, model, this.toList()))' "$factory" \
   || fail "dispatch registration NOT applied"
 grep -q 'fun createSubAgentDispatchTool' "$target" \
@@ -133,6 +231,12 @@ grep -q 'needsApproval = { true }' "$target" \
   || fail "dispatch approval gate NOT set"
 grep -q 'applicationIdSuffix = ".compat"' "$build_file" \
   || fail "application id suffix NOT applied"
+grep -q 'object CompatCapture' "$requestlog" \
+  || fail "CompatCapture sink NOT added"
+grep -q 'CompatCapture.dump(TAG, "generateText' "$chatapi" \
+  || fail "generateText capture NOT applied"
+grep -q 'CompatCapture.dump(TAG, "streamText onFailure' "$chatapi" \
+  || fail "streamText capture NOT applied"
 
 # Surface the new file in the diff stat (it is untracked otherwise).
 git -C "$root" add -N "$target" 2>/dev/null || true
