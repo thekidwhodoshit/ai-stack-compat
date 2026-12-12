@@ -3,8 +3,6 @@ package me.rerere.rikkahub.data.ai.tools
 import android.content.Context
 import android.util.Log
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -80,6 +78,10 @@ internal fun createSubAgentDispatchTool(
             // Built flat on purpose: each property is its own single-receiver builder, so no
             // lambda ever has two JSON builders in scope (this project compiles that as an
             // error, and receiver-lambda parameters cannot be named in Kotlin).
+            //
+            // The array's `items` is a SINGLE schema object - the tuple form
+            // (items: [ ... ]) is legal draft-07 but gets rejected outright by strict
+            // providers, which is exactly the "Invalid request" the first build hit.
             InputSchema.Obj(
                 properties = buildJsonObject {
                     put(
@@ -112,9 +114,7 @@ internal fun createSubAgentDispatchTool(
                             put("type", "array")
                             put(
                                 "items",
-                                buildJsonArray {
-                                    add(buildJsonObject { put("type", "string") })
-                                },
+                                buildJsonObject { put("type", "string") },
                             )
                             put(
                                 "description",
