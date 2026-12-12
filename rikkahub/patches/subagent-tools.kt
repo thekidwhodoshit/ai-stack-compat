@@ -3,14 +3,14 @@ package me.rerere.rikkahub.data.ai.tools
 import android.content.Context
 import android.util.Log
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.AgentHooks
@@ -69,47 +69,65 @@ internal fun createSubAgentDispatchTool(
         overhead is larger than the work for tiny tasks.
     """.trimIndent(),
     parameters = {
+        // Built flat on purpose: each property is its own single-receiver builder, so no
+        // lambda ever has two JSON builders in scope (this project compiles that as an
+        // error, and receiver-lambda parameters cannot be named in Kotlin).
         InputSchema.Obj(
-            properties = buildJsonObject { schema ->
-                schema.putJsonObject("brief") { prop ->
-                    prop.put("type", "string")
-                    prop.put(
-                        "description",
-                        "The ONE job, stated small and self-contained. For writes: the exact " +
-                            "destination path and the content or requirements. The sub sees only " +
-                            "this and its own tools.",
-                    )
-                }
-                schema.putJsonObject("model") { prop ->
-                    prop.put("type", "string")
-                    prop.put(
-                        "description",
-                        "Worker model: a model id or exact display name the user configured, or " +
-                            "\"self\" to run this same model. No default exists; an unknown name " +
-                            "fails with the list of configured models.",
-                    )
-                }
-                schema.putJsonObject("tools") { prop ->
-                    prop.put("type", "array")
-                    prop.putJsonArray("items") { item ->
-                        item.put("type", "string")
-                    }
-                    prop.put(
-                        "description",
-                        "Exact tool names (from your own tool list) the sub may use. Omit to " +
-                            "grant all of them except this dispatch tool. Keep it narrow: the " +
-                            "toolset is the sub's permission boundary and its every-step cost.",
-                    )
-                }
-                schema.putJsonObject("return") { prop ->
-                    prop.put("type", "string")
-                    prop.put(
-                        "description",
-                        "answer = answer with verbatim quotes per claim (default). " +
-                            "verbatim = located blocks with file path + line numbers, no interpretation. " +
-                            "full = the complete requested content, byte-for-byte, no commentary.",
-                    )
-                }
+            properties = buildJsonObject {
+                put(
+                    "brief",
+                    buildJsonObject {
+                        put("type", "string")
+                        put(
+                            "description",
+                            "The ONE job, stated small and self-contained. For writes: the exact " +
+                                "destination path and the content or requirements. The sub sees only " +
+                                "this and its own tools.",
+                        )
+                    },
+                )
+                put(
+                    "model",
+                    buildJsonObject {
+                        put("type", "string")
+                        put(
+                            "description",
+                            "Worker model: a model id or exact display name the user configured, or " +
+                                "\"self\" to run this same model. No default exists; an unknown name " +
+                                "fails with the list of configured models.",
+                        )
+                    },
+                )
+                put(
+                    "tools",
+                    buildJsonObject {
+                        put("type", "array")
+                        put(
+                            "items",
+                            buildJsonArray {
+                                add(buildJsonObject { put("type", "string") })
+                            },
+                        )
+                        put(
+                            "description",
+                            "Exact tool names (from your own tool list) the sub may use. Omit to " +
+                                "grant all of them except this dispatch tool. Keep it narrow: the " +
+                                "toolset is the sub's permission boundary and its every-step cost.",
+                        )
+                    },
+                )
+                put(
+                    "return",
+                    buildJsonObject {
+                        put("type", "string")
+                        put(
+                            "description",
+                            "answer = answer with verbatim quotes per claim (default). " +
+                                "verbatim = located blocks with file path + line numbers, no interpretation. " +
+                                "full = the complete requested content, byte-for-byte, no commentary.",
+                        )
+                    },
+                )
             },
             required = listOf("brief", "model"),
         )
