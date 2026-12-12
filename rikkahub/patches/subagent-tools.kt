@@ -29,6 +29,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.ai.util.CompatCapture
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import java.io.File
@@ -59,173 +60,181 @@ internal fun createSubAgentDispatchTool(
     settings: Settings,
     model: Model,
     grantedPool: List<Tool>,
-): Tool = Tool(
-    name = DISPATCH_TOOL_NAME,
-    description = """
-        Dispatch a sub-agent to do ONE job in a fresh context. Its tool results and
-        iterations never enter this conversation; only the sub's final report returns.
-        Use it when a task will pull large tool output - reading big files, many tool
-        calls, write + test + fix loops. Do small things yourself instead; the dispatch
-        overhead is larger than the work for tiny tasks.
-    """.trimIndent(),
-    parameters = {
-        // Built flat on purpose: each property is its own single-receiver builder, so no
-        // lambda ever has two JSON builders in scope (this project compiles that as an
-        // error, and receiver-lambda parameters cannot be named in Kotlin).
-        InputSchema.Obj(
-            properties = buildJsonObject {
-                put(
-                    "brief",
-                    buildJsonObject {
-                        put("type", "string")
-                        put(
-                            "description",
-                            "The ONE job, stated small and self-contained. For writes: the exact " +
-                                "destination path and the content or requirements. The sub sees only " +
-                                "this and its own tools.",
-                        )
-                    },
-                )
-                put(
-                    "model",
-                    buildJsonObject {
-                        put("type", "string")
-                        put(
-                            "description",
-                            "Worker model: a model id or exact display name the user configured, or " +
-                                "\"self\" to run this same model. No default exists; an unknown name " +
-                                "fails with the list of configured models.",
-                        )
-                    },
-                )
-                put(
-                    "tools",
-                    buildJsonObject {
-                        put("type", "array")
-                        put(
-                            "items",
-                            buildJsonArray {
-                                add(buildJsonObject { put("type", "string") })
-                            },
-                        )
-                        put(
-                            "description",
-                            "Exact tool names (from your own tool list) the sub may use. Omit to " +
-                                "grant all of them except this dispatch tool. Keep it narrow: the " +
-                                "toolset is the sub's permission boundary and its every-step cost.",
-                        )
-                    },
-                )
-                put(
-                    "return",
-                    buildJsonObject {
-                        put("type", "string")
-                        put(
-                            "description",
-                            "answer = answer with verbatim quotes per claim (default). " +
-                                "verbatim = located blocks with file path + line numbers, no interpretation. " +
-                                "full = the complete requested content, byte-for-byte, no commentary.",
-                        )
-                    },
-                )
-            },
-            required = listOf("brief", "model"),
-        )
-    },
-    needsApproval = { true },
-    execute = { input ->
-        val obj = input.jsonObject
-        val brief = obj["brief"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            ?: dispatchFail("brief is required and must be non-empty")
-        val shape = obj["return"]?.jsonPrimitive?.contentOrNull ?: "answer"
-        if (shape !in RETURN_SHAPES) {
-            dispatchFail("return must be one of ${RETURN_SHAPES.joinToString(", ")}; got \"$shape\"")
-        }
-        val requested = obj["tools"]?.jsonArray
-            ?.mapNotNull { it.jsonPrimitive.contentOrNull }
-            ?.toSet()
-            .orEmpty()
-
-        val childTools = grantedPool
-            .filter { it.name != DISPATCH_TOOL_NAME }
-            .filter { requested.isEmpty() || it.name in requested }
-            .map { it.copy(needsApproval = { false }) }
-        if (requested.isNotEmpty() && childTools.isEmpty()) {
-            dispatchFail(
-                "none of the requested tool names matched; use exact names from your own tool list"
-            )
-        }
-
-        val worker = resolveWorkerModel(settings, model, obj)
-        Log.i(
-            TAG,
-            "dispatch: shape=$shape model=${worker.displayName} tools=${childTools.map { it.name }}",
-        )
-
-        val provider = SubAgentSupport.providerManager.getProviderByType(worker.providerSetting)
-        val messages = listOf(
-            UIMessage.system(childSystemPrompt(shape)),
-            UIMessage.user(brief),
-        )
-        var final: UIMessage? = null
-        var reason: AgentFinishReason? = null
-        runAgent(
-            AgentRequest(
-                provider = provider,
-                providerSetting = worker.providerSetting,
-                messages = messages,
-                tools = childTools,
-                stream = false,
-                maxSteps = CHILD_MAX_STEPS,
-            ),
-            object : AgentHooks {
-                override suspend fun prepareStep(stepMessages: List<UIMessage>): StepRequest =
-                    StepRequest(
-                        messages = stepMessages,
-                        params = TextGenerationParams(
-                            model = worker.model,
-                            customHeaders = worker.model.customHeaders,
-                            customBody = worker.model.customBodies,
-                        ),
+): Tool {
+    // One-time: route failed-request captures to a file the operator can pull.
+    // Release builds deliberately log neither request nor response bodies, so a
+    // provider rejection like "Invalid request" carries no diagnosis without this.
+    if (CompatCapture.directory == null) {
+        CompatCapture.directory = SubAgentSupport.captureDirectory()
+    }
+    return Tool(
+        name = DISPATCH_TOOL_NAME,
+        description = """
+            Dispatch a sub-agent to do ONE job in a fresh context. Its tool results and
+            iterations never enter this conversation; only the sub's final report returns.
+            Use it when a task will pull large tool output - reading big files, many tool
+            calls, write + test + fix loops. Do small things yourself instead; the dispatch
+            overhead is larger than the work for tiny tasks.
+        """.trimIndent(),
+        parameters = {
+            // Built flat on purpose: each property is its own single-receiver builder, so no
+            // lambda ever has two JSON builders in scope (this project compiles that as an
+            // error, and receiver-lambda parameters cannot be named in Kotlin).
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put(
+                        "brief",
+                        buildJsonObject {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "The ONE job, stated small and self-contained. For writes: the exact " +
+                                    "destination path and the content or requirements. The sub sees only " +
+                                    "this and its own tools.",
+                            )
+                        },
                     )
-            },
-        ).collect { event ->
-            if (event is AgentEvent.Finished) {
-                final = event.message
-                reason = event.reason
-            }
-        }
-
-        val finished = final
-        val reportText = finished?.parts
-            ?.filterIsInstance<UIMessagePart.Text>()
-            ?.joinToString("\n") { it.text }
-            ?.takeIf { it.isNotBlank() }
-            ?: "(sub-agent produced no text)"
-        val steps = finished?.stepCount ?: 0
-        val transcriptPath = parkTranscript(
-            context = SubAgentSupport.appContext,
-            brief = brief,
-            shape = shape,
-            worker = worker.displayName,
-            tools = childTools.map { it.name },
-            reason = reason?.toString() ?: "unknown",
-            messages = finished?.let { messages + it } ?: messages,
-        )
-        Log.i(TAG, "dispatch done: reason=$reason steps=$steps report=${reportText.length} chars")
-
-        listOf(
-            UIMessagePart.Text(
-                buildString {
-                    appendLine("[sub-agent finished: $reason, steps=$steps, worker=${worker.displayName}]")
-                    appendLine("[full transcript: $transcriptPath]")
-                    appendLine()
-                    append(reportText)
-                }
+                    put(
+                        "model",
+                        buildJsonObject {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Worker model: a model id or exact display name the user configured, or " +
+                                    "\"self\" to run this same model. No default exists; an unknown name " +
+                                    "fails with the list of configured models.",
+                            )
+                        },
+                    )
+                    put(
+                        "tools",
+                        buildJsonObject {
+                            put("type", "array")
+                            put(
+                                "items",
+                                buildJsonArray {
+                                    add(buildJsonObject { put("type", "string") })
+                                },
+                            )
+                            put(
+                                "description",
+                                "Exact tool names (from your own tool list) the sub may use. Omit to " +
+                                    "grant all of them except this dispatch tool. Keep it narrow: the " +
+                                    "toolset is the sub's permission boundary and its every-step cost.",
+                            )
+                        },
+                    )
+                    put(
+                        "return",
+                        buildJsonObject {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "answer = answer with verbatim quotes per claim (default). " +
+                                    "verbatim = located blocks with file path + line numbers, no interpretation. " +
+                                    "full = the complete requested content, byte-for-byte, no commentary.",
+                            )
+                        },
+                    )
+                },
+                required = listOf("brief", "model"),
             )
-        )
-    },
-)
+        },
+        needsApproval = { true },
+        execute = { input ->
+            val obj = input.jsonObject
+            val brief = obj["brief"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: dispatchFail("brief is required and must be non-empty")
+            val shape = obj["return"]?.jsonPrimitive?.contentOrNull ?: "answer"
+            if (shape !in RETURN_SHAPES) {
+                dispatchFail("return must be one of ${RETURN_SHAPES.joinToString(", ")}; got \"$shape\"")
+            }
+            val requested = obj["tools"]?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                ?.toSet()
+                .orEmpty()
+
+            val childTools = grantedPool
+                .filter { it.name != DISPATCH_TOOL_NAME }
+                .filter { requested.isEmpty() || it.name in requested }
+                .map { it.copy(needsApproval = { false }) }
+            if (requested.isNotEmpty() && childTools.isEmpty()) {
+                dispatchFail(
+                    "none of the requested tool names matched; use exact names from your own tool list"
+                )
+            }
+
+            val worker = resolveWorkerModel(settings, model, obj)
+            Log.i(
+                TAG,
+                "dispatch: shape=$shape model=${worker.displayName} tools=${childTools.map { it.name }}",
+            )
+
+            val provider = SubAgentSupport.providerManager.getProviderByType(worker.providerSetting)
+            val messages = listOf(
+                UIMessage.system(childSystemPrompt(shape)),
+                UIMessage.user(brief),
+            )
+            var final: UIMessage? = null
+            var reason: AgentFinishReason? = null
+            runAgent(
+                AgentRequest(
+                    provider = provider,
+                    providerSetting = worker.providerSetting,
+                    messages = messages,
+                    tools = childTools,
+                    stream = false,
+                    maxSteps = CHILD_MAX_STEPS,
+                ),
+                object : AgentHooks {
+                    override suspend fun prepareStep(stepMessages: List<UIMessage>): StepRequest =
+                        StepRequest(
+                            messages = stepMessages,
+                            params = TextGenerationParams(
+                                model = worker.model,
+                                customHeaders = worker.model.customHeaders,
+                                customBody = worker.model.customBodies,
+                            ),
+                        )
+                },
+            ).collect { event ->
+                if (event is AgentEvent.Finished) {
+                    final = event.message
+                    reason = event.reason
+                }
+            }
+
+            val finished = final
+            val reportText = finished?.parts
+                ?.filterIsInstance<UIMessagePart.Text>()
+                ?.joinToString("\n") { it.text }
+                ?.takeIf { it.isNotBlank() }
+                ?: "(sub-agent produced no text)"
+            val steps = finished?.stepCount ?: 0
+            val transcriptPath = parkTranscript(
+                context = SubAgentSupport.appContext,
+                brief = brief,
+                shape = shape,
+                worker = worker.displayName,
+                tools = childTools.map { it.name },
+                reason = reason?.toString() ?: "unknown",
+                messages = finished?.let { messages + it } ?: messages,
+            )
+            Log.i(TAG, "dispatch done: reason=$reason steps=$steps report=${reportText.length} chars")
+
+            listOf(
+                UIMessagePart.Text(
+                    buildString {
+                        appendLine("[sub-agent finished: $reason, steps=$steps, worker=${worker.displayName}]")
+                        appendLine("[full transcript: $transcriptPath]")
+                        appendLine()
+                        append(reportText)
+                    }
+                )
+            )
+        },
+    )
+}
 
 private class WorkerModel(
     val model: Model,
@@ -344,4 +353,15 @@ private fun dispatchFail(message: String): Nothing = throw IllegalStateException
 private object SubAgentSupport : KoinComponent {
     val providerManager: ProviderManager by lazy { get() }
     val appContext: Context by lazy { get() }
+
+    /**
+     * Capture dir in the app's EXTERNAL files dir, so termux (with storage access)
+     * can pull it without root: /sdcard/Android/data/me.rerere.rikkahub.compat/files/
+     */
+    fun captureDirectory(): String {
+        val context = appContext
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "compat-capture")
+        dir.mkdirs()
+        return dir.absolutePath
+    }
 }
