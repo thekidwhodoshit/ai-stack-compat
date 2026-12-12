@@ -1,0 +1,334 @@
+name: rikkahub
+
+# Builds mainline rikkahub/rikkahub at the newest semver release tag ("nightly"
+# is excluded) with the patch applied by rikkahub/apply-compat.sh - currently a
+# no-op vehicle that only asserts the checkout is mainline - and publishes the
+# APK as a release tagged `rikkahub/<upstream tag>-p<8 hex>`.
+#
+# The release tag carries a short hash of the patch script and its fragments.
+# That is what makes the skip honest: keyed on the upstream tag alone, a fixed
+# patch would be skipped forever; keyed on nothing, the daily cron would rebuild
+# an identical APK every day. Editing the patch changes the hash, so the next
+# run publishes a new release instead of being told there is nothing to do.
+#
+# Build steps follow mainline's own daily-build.yml: JetBrains JDK 21, pnpm 11 +
+# Node 22 with the web-ui dependencies installed before Gradle (the :web
+# module's preBuild runs `pnpm run build`), then a plain
+# `:app:assembleGithubRelease`. Mainline builds no native code, so there is no
+# ccache stage here.
+#
+# The upstream maintainer's google-services.json is not public, so a placeholder
+# is generated: the google-services / crashlytics Gradle plugins require the
+# file to exist and to name the app's package, and this placeholder does both
+# while pointing Firebase at a project that does not exist. Nothing uploads
+# anywhere at build time or run time, and no mainline code is patched to remove
+# the dependency.
+
+on:
+  schedule:
+    - cron: "41 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rikkahub
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Patch, assemble, release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v7
+
+      - name: Resolve the newest mainline tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            # Plain dotted-numeric tags only: this excludes the moving `nightly`
+            # tag, which is mainline's daily build, not a release.
+            tag="$(git ls-remote --tags https://github.com/rikkahub/rikkahub.git \
+              | awk '{print $2}' | sed 's|refs/tags/||' | grep -v '\^{}' \
+              | grep -E '^[0-9]+(\.[0-9]+)+$' | sort -V | tail -n1)"
+            if [ -z "$tag" ]; then
+              echo "::error::no mainline release tag found"
+              exit 1
+            fi
+            # The patch's own identity, so a fixed patch is not mistaken for
+            # "already done". Both live in this checkout, which is why the hash
+            # is taken before the build. An empty or missing patches/ directory
+            # contributes nothing, so the vehicle hash is the script's alone.
+            patch_id="$({ cat rikkahub/apply-compat.sh
+                           if [ -d rikkahub/patches ]; then
+                             find rikkahub/patches -type f | sort | xargs -r cat
+                           fi
+                         } | sha256sum | cut -c1-8)"
+            release="rikkahub/$tag-p$patch_id"
+            echo "upstream tag: $tag"
+            echo "patch id:    p$patch_id"
+            echo "release tag: $release"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "patch=$patch_id" >> "$GITHUB_OUTPUT"
+            echo "release=$release" >> "$GITHUB_OUTPUT"
+            if gh release view "$release" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "already published here; nothing to do"
+            else
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+            fi
+          } > "$RUNNER_TEMP/resolve.log" 2>&1
+          cat "$RUNNER_TEMP/resolve.log"
+
+      - name: Check out upstream at the tag
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: rikkahub/rikkahub
+          ref: ${{ steps.tag.outputs.tag }}
+          path: upstream
+
+      - name: Apply the rikkahub patches
+        if: steps.tag.outputs.skip != 'true'
+        run: |
+          bash rikkahub/apply-compat.sh upstream > "$RUNNER_TEMP/patch.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/patch.log"
+          exit $status
+
+      - name: Set up JDK 21
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: '21'
+        env:
+          # The jetbrains installer queries the GitHub API for versions; without
+          # a token it gets rate-limited on busy runners.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up pnpm
+        if: steps.tag.outputs.skip != 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: upstream/web-ui/pnpm-lock.yaml
+
+      # gradle's buildWebUi task only runs `pnpm run build`, not install, so the
+      # dependencies must be in place before Gradle runs. bun.lock is committed
+      # upstream, but mainline's own CI builds the bundle with pnpm only.
+      - name: Install web-ui dependencies
+        if: steps.tag.outputs.skip != 'true'
+        working-directory: upstream/web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Gradle cache
+        if: steps.tag.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ steps.tag.outputs.tag }}-${{ hashFiles('upstream/**/*.gradle*', 'upstream/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ steps.tag.outputs.tag }}-
+            gradle-${{ runner.os }}-
+
+      - name: Restore the signing key
+        if: steps.tag.outputs.skip != 'true'
+        working-directory: upstream
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          {
+            # No throwaway key: an APK signed with a different key cannot install
+            # over the previous build, which turns every release into a wipe and
+            # a restore.
+            if [ -z "${KEYSTORE_B64:-}" ]; then
+              echo "::error::SIGNING_KEYSTORE_B64 is unset; refusing to build an uninstallable APK"
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "storeFile=$RUNNER_TEMP/release.keystore"
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "keyPassword=$KEY_PASSWORD"
+            } > local.properties
+            echo "signing key restored"
+          } > "$RUNNER_TEMP/signing.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/signing.log"
+          exit $status
+
+      - name: Write the google-services placeholder
+        if: steps.tag.outputs.skip != 'true'
+        working-directory: upstream
+        run: |
+          {
+            cat > app/google-services.json <<'JSON'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "rikkahub-compat-placeholder",
+              "storage_bucket": "rikkahub-compat-placeholder.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                  "android_client_info": {
+                    "package_name": "me.rerere.rikkahub"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  { "current_key": "AIzaSyA0000000000000000000000000000000000" }
+                ],
+                "services": {
+                  "appinvite_service": { "other_platform_oauth_client": [] }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          JSON
+            echo "placeholder written; package_name must match applicationId or the google-services plugin fails"
+          } > "$RUNNER_TEMP/gservices.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/gservices.log"
+          exit $status
+
+      - name: Assemble the GitHub release APK
+        if: steps.tag.outputs.skip != 'true'
+        timeout-minutes: 45
+        working-directory: upstream
+        run: |
+          {
+            chmod +x ./gradlew
+            ./gradlew --stacktrace :app:assembleGithubRelease
+          } > "$RUNNER_TEMP/assemble.log" 2>&1
+          status=$?
+          # A Gradle build log is megabytes; the error is in the tail, and the
+          # full log stays in the run.
+          tail -n 200 "$RUNNER_TEMP/assemble.log"
+          exit $status
+
+      - name: Publish the release
+        if: steps.tag.outputs.skip != 'true'
+        working-directory: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PATCH: ${{ steps.tag.outputs.patch }}
+          RELEASE: ${{ steps.tag.outputs.release }}
+        run: |
+          {
+            apk="$(find app/build/outputs/apk/github/release -name '*.apk' | grep -i universal | head -n1)"
+            if [ -z "$apk" ]; then
+              apk="$(find app/build/outputs/apk/github/release -name '*.apk' | head -n1)"
+            fi
+            [ -n "$apk" ] || { echo "::error::no APK produced"; exit 1; }
+            mkdir -p ../dist
+            cp "$apk" "../dist/rikkahub-${TAG}-p${PATCH}.apk"
+            ( cd ../dist && sha256sum -- *.apk > SHA256SUMS )
+            assets=( "../dist/rikkahub-${TAG}-p${PATCH}.apk" ../dist/SHA256SUMS )
+            if [ -f app/build/outputs/mapping/githubRelease/mapping.txt ]; then
+              # R8 de-obfuscation for crash stacks; this build's own mapping,
+              # because the patch changes the code upstream's mapping describes.
+              assets+=( app/build/outputs/mapping/githubRelease/mapping.txt )
+            fi
+            gh release create "$RELEASE" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "RikkaHub $TAG, patch p$PATCH" \
+              --notes "Built from rikkahub/rikkahub at $TAG with rikkahub/apply-compat.sh applied (patch id p$PATCH, the first eight hex of the patch script and fragments' sha256). Signed with this repository's key - uninstall the official RikkaHub app once before the first install, since the signature differs from the maintainer's. After the first build every later release installs over the last. A new patch id means the next run builds again; the same one means it skips. The google-services.json inside is a placeholder pointing Firebase at a project that does not exist; analytics and crash reports go nowhere."
+          } > "$RUNNER_TEMP/publish.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/publish.log"
+          exit $status
+
+      # Runs even when a step above failed, because a red run is the one whose
+      # output is worth keeping. A step that never ran leaves no log, and the
+      # report says so rather than looking like a clean pass.
+      - name: Publish the log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          {
+            echo "# rikkahub"
+            echo
+            echo "- run: $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT"
+            echo "- at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- upstream tag: ${TAG:-not resolved}"
+            echo "- result: ${{ job.status }}"
+            echo
+            for name in resolve patch signing gservices assemble publish; do
+              echo "## $name"
+              echo
+              echo '```'
+              if [ -s "$RUNNER_TEMP/$name.log" ]; then
+                tail -n 400 "$RUNNER_TEMP/$name.log"
+              else
+                echo "(no output: the step did not run)"
+              fi
+              echo '```'
+              echo
+            done
+          } > "$RUNNER_TEMP/latest.md"
+
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # A throwaway clone keeps the branch's other files and keeps this step
+          # away from the workspace, which still holds the untracked upstream
+          # checkout.
+          for attempt in 1 2 3; do
+            dir="$(mktemp -d)"
+            if git ls-remote --exit-code --heads "$remote" logs >/dev/null 2>&1; then
+              git clone --quiet --depth 1 --branch logs "$remote" "$dir"
+            else
+              git init --quiet "$dir"
+              git -C "$dir" checkout --quiet --orphan logs
+            fi
+            mkdir -p "$dir/logs"
+            cp "$RUNNER_TEMP/latest.md" "$dir/logs/rikkahub.md"
+            printf '%s\n' \
+              '# Build logs' \
+              '' \
+              'One file per workflow: `rikkahub.md` and `searchmob.md`. Each is rewritten by' \
+              'its own run, so a build is read here instead of in a phone browser scrolling a' \
+              'live job.' \
+              '' \
+              'Each step is truncated to its last 400 lines - the error is in the tail, and the' \
+              'full log stays in the run. This branch is a sink: no history in common with' \
+              '`main`, never merged, nothing committed by hand.' \
+              > "$dir/logs/README.md"
+            git -C "$dir" config user.name "github-actions[bot]"
+            git -C "$dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$dir" add logs
+            git -C "$dir" commit --quiet -m "logs: rikkahub run $GITHUB_RUN_ID" --allow-empty
+            if git -C "$dir" push --quiet "$remote" HEAD:logs; then
+              echo "log published"
+              break
+            fi
+            echo "push rejected on attempt $attempt; retrying"
+            sleep 10
+          done
