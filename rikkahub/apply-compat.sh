@@ -21,6 +21,11 @@
 #      composed tool list, so it exists for every assistant and rides behind the
 #      factory's existing output-truncation wrapper like any other tool.
 #
+#   3. Separate package name (operator request): the release build gets
+#      applicationIdSuffix ".compat", so this build installs ALONGSIDE the official
+#      app - no uninstall dance, and A/B testing is side by side. The workflow's
+#      google-services placeholder names the suffixed package to match.
+#
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that looks exactly like the feature shipping and reads as an upstream
 # bug; instead this script exits non-zero and the build fails.
@@ -31,6 +36,7 @@ set -euo pipefail
 root="${1:-.}"
 here="$(cd "$(dirname "$0")" && pwd)"
 factory="$root/app/src/main/java/me/rerere/rikkahub/data/ai/tools/ChatToolFactory.kt"
+build_file="$root/app/build.gradle.kts"
 fragment="$here/patches/subagent-tools.kt"
 target="$root/app/src/main/java/me/rerere/rikkahub/data/ai/tools/SubAgentTools.kt"
 
@@ -38,12 +44,12 @@ fail() { echo "::error::$*"; exit 1; }
 
 # Mainline markers: the fork lines differ in every one of these, so a wrong ref or a
 # renamed marker file fails here instead of producing a mis-built APK.
-[ -f "$root/app/build.gradle.kts" ] || fail "missing $root/app/build.gradle.kts"
+[ -f "$build_file" ] || fail "missing $build_file"
 [ -f "$root/ai/src/main/java/me/rerere/ai/agent/AgentLoop.kt" ] || fail "missing mainline AgentLoop"
 [ -f "$root/app/src/main/java/me/rerere/rikkahub/RikkaHubApp.kt" ] || fail "missing mainline RikkaHubApp"
-grep -q 'applicationId = "me.rerere.rikkahub"' "$root/app/build.gradle.kts" \
+grep -q 'applicationId = "me.rerere.rikkahub"' "$build_file" \
   || fail "not a mainline checkout: applicationId marker missing"
-grep -q 'flavorDimensions += "distribution"' "$root/app/build.gradle.kts" \
+grep -q 'flavorDimensions += "distribution"' "$build_file" \
   || fail "not a mainline checkout: github/play flavor dimension missing"
 
 [ -f "$factory" ] || fail "missing $factory"
@@ -93,7 +99,31 @@ path.write_text(src.replace(old, new, 1))
 print("registered", path)
 PY
 
-# Post-assertions: the substitution landed, the new file is real, and the approval
+# 3. The compat build keeps its own package name: it installs alongside the official
+#    app instead of replacing it (operator request, 2026-12-12).
+python3 - "$build_file" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+old = """    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")"""
+new = """    buildTypes {
+        release {
+            // compat build: installs alongside the official app instead of replacing it
+            applicationIdSuffix = ".compat"
+            signingConfig = signingConfigs.getByName("release")"""
+
+if src.count(old) != 1:
+    sys.exit("error: release buildType anchor not matched exactly once")
+path.write_text(src.replace(old, new, 1))
+print("suffixed", path)
+PY
+
+# Post-assertions: the substitutions landed, the new file is real, and the approval
 # gate is set.
 grep -q 'add(createSubAgentDispatchTool(settings, model, this.toList()))' "$factory" \
   || fail "dispatch registration NOT applied"
@@ -101,6 +131,8 @@ grep -q 'fun createSubAgentDispatchTool' "$target" \
   || fail "dispatch tool NOT added"
 grep -q 'needsApproval = { true }' "$target" \
   || fail "dispatch approval gate NOT set"
+grep -q 'applicationIdSuffix = ".compat"' "$build_file" \
+  || fail "application id suffix NOT applied"
 
 # Surface the new file in the diff stat (it is untracked otherwise).
 git -C "$root" add -N "$target" 2>/dev/null || true
