@@ -9,15 +9,18 @@
 #      own worker model, its own reasoning level and step budget - and only the child's
 #      final message returns, shaped by the dispatch's `return` parameter
 #      (answer / verbatim / full). The full child transcript is parked under
-#      /tool_outputs/ and its path is reported. Approval model (operator decision 1b):
-#      the dispatch call itself is the approval moment - the tool declares
-#      needsApproval = { true }, so mainline's existing approval UI asks once per
-#      dispatch with the brief and granted tool list visible in the call's input, and
-#      inside the child every granted tool runs auto-approved. Worker model resolution:
-#      dispatch argument > assistant's configured worker > fail; never a silent
-#      fallback to the parent's model. Depth 1 (decision 3): the child never sees the
-#      dispatch tool, so it cannot spawn subs. Creating the tool also arms
-#      CompatCapture (edit 4) with the app's external files dir.
+#      /tool_outputs/ and its path is reported. Approval model (operator decision 1b,
+#      refined by the auto-approve toggle): by default the dispatch call itself is the
+#      approval moment - the tool declares needsApproval = { true }, so mainline's
+#      existing approval UI asks once per dispatch with the brief and granted tool list
+#      visible in the call's input, and inside the child every granted tool runs
+#      auto-approved. With subAgentAutoApprove on (operator toggle, 2026-12-12),
+#      dispatches run without the prompt - the toolset configured in settings is then
+#      the only permission boundary, and receipts plus transcripts are the audit
+#      layer. Worker model resolution: dispatch argument > assistant's configured
+#      worker > fail; never a silent fallback to the parent's model. Depth 1 (decision
+#      3): the child never sees the dispatch tool, so it cannot spawn subs. Creating
+#      the tool also arms CompatCapture (edit 4) with the app's external files dir.
 #
 #   2. ChatToolFactory.createTools registers the dispatch tool at the end of the
 #      composed tool list, gated on the assistant's Sub Agent switch.
@@ -44,15 +47,14 @@
 #      translated app_name.
 #
 #   6. Assistant gains the sub-agent settings (v2 UI, rikkahub/V2-BACKLOG.md item 1):
-#      subAgentEnabled (kill switch), subAgentWorkerModelId (per-assistant preferred
-#      worker - allowed by decision 2, never a silent global default), subAgentReturn
-#      (default return shape), subAgentSystemPrompt (optional full replacement of the
-#      built-in playbook), subAgentReasoning (worker thinking level - a flash worker
-#      with reasoning off is the cheap path), subAgentMaxSteps (per-dispatch step
-#      budget, clamped 1..256). Serializable with defaults, so existing settings
-#      decode. All six fields land in ONE edit anchored on fresh upstream code -
-#      anchoring any of them on a field only a previous edit created is how the
-#      first 3.4.0 build went red.
+#      subAgentEnabled (kill switch), subAgentAutoApprove (run dispatches without the
+#      per-dispatch prompt - operator request, 2026-12-12), subAgentWorkerModelId
+#      (per-assistant preferred worker - allowed by decision 2, never a silent global
+#      default), subAgentReturn (default return shape), subAgentSystemPrompt (optional
+#      full replacement of the built-in playbook), subAgentReasoning (worker thinking
+#      level - a flash worker with reasoning off is the cheap path), subAgentMaxSteps
+#      (per-dispatch step budget, clamped 1..256). Serializable with defaults, so
+#      existing settings decode.
 #
 #   7. Assistant Basic page gains the Sub Agent card. Two structural rules learned
 #      from the first red build: CardGroup's content lambda is a non-composable
@@ -293,6 +295,7 @@ old = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话
 new = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
     // compat: sub-agent (rikkahub/SUBAGENTS.md, rikkahub/V2-BACKLOG.md)
     val subAgentEnabled: Boolean = false, // registers the dispatch_subagent tool for this assistant
+    val subAgentAutoApprove: Boolean = false, // dispatches run without the per-dispatch prompt
     val subAgentWorkerModelId: Uuid? = null, // preferred worker; null = dispatch must name a model
     val subAgentReturn: String = "answer", // default return shape: answer | verbatim | full
     val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
@@ -307,16 +310,17 @@ print("settings", path)
 PY
 
 # 7. Assistant Basic page: the Sub Agent card. The kill switch lives in its own
-#    always-present CardGroup (it must be toggleable while OFF); the worker picker,
-#    thinking level, step budget, return shape, and prompt override appear in a second
-#    CardGroup once enabled. rememberModelListState and ModelListSheet are hoisted
-#    into the Column body - CardGroup's content lambda is a non-composable builder,
-#    and composable calls inside it are a compile error (found by the first red
-#    build). The worker thinking control reuses mainline's ReasoningButton; the step
-#    field copies the commit-on-blur numeric pattern of contextMessageLimit.
-#    Return-shape options are stored lowercase (the schema's contract) and displayed
-#    capitalized through optionToString; every control carries supporting text that
-#    explains what it does in plain language (operator request, 2026-12-12).
+#    always-present CardGroup (it must be toggleable while OFF); the auto-approve
+#    toggle, worker picker, thinking level, step budget, return shape, and prompt
+#    override appear in a second CardGroup once enabled. rememberModelListState and
+#    ModelListSheet are hoisted into the Column body - CardGroup's content lambda is
+#    a non-composable builder, and composable calls inside it are a compile error
+#    (found by the first red build). The worker thinking control reuses mainline's
+#    ReasoningButton; the step field copies the commit-on-blur numeric pattern of
+#    contextMessageLimit. Return-shape options are stored lowercase (the schema's
+#    contract) and displayed capitalized through optionToString; every control
+#    carries supporting text that explains what it does in plain language (operator
+#    request, 2026-12-12).
 python3 - "$basic_page" <<'PY'
 import pathlib
 import sys
@@ -362,6 +366,12 @@ new = """                        valueRange = 0f..1f,
             )
 
             CardGroup {
+                switchItem(
+                    checked = assistant.subAgentAutoApprove,
+                    onCheckedChange = { onUpdate(assistant.copy(subAgentAutoApprove = it)) },
+                    supportingContent = { Text("Run dispatches without asking first. The toolset and worker configured here are then the only gate - keep the toolset narrow while this is on. When off, every dispatch shows you its brief and tools before it starts.") },
+                    headlineContent = { Text("Auto-approve dispatches") },
+                )
                 formItem(
                     headlineContent = { Text("Worker model") },
                     supportingContent = { Text("The model the sub-agent runs on. Pick a cheap or free one for grunt work and keep the main model for judgment calls. If this is empty, every dispatch has to name a model itself.") },
@@ -483,8 +493,8 @@ grep -q 'createSubAgentDispatchTool(settings, assistant, model, this.toList())' 
   || fail "dispatch registration NOT applied"
 grep -q 'fun createSubAgentDispatchTool' "$target" \
   || fail "dispatch tool NOT added"
-grep -q 'needsApproval = { true }' "$target" \
-  || fail "dispatch approval gate NOT set"
+grep -q 'needsApproval = { !assistant.subAgentAutoApprove }' "$target" \
+  || fail "auto-approve gate NOT applied"
 grep -q 'assistant.subAgentWorkerModelId' "$target" \
   || fail "configured worker resolution NOT applied"
 grep -q 'reasoningLevel = assistant.subAgentReasoning' "$target" \
@@ -503,10 +513,14 @@ grep -q 'android:label="AIStack"' "$manifest" \
   || fail "app label NOT applied"
 grep -q 'val subAgentEnabled: Boolean = false' "$assistant_model" \
   || fail "Assistant fields NOT applied"
+grep -q 'val subAgentAutoApprove: Boolean = false' "$assistant_model" \
+  || fail "Assistant auto-approve field NOT applied"
 grep -q 'val subAgentReasoning: ReasoningLevel' "$assistant_model" \
   || fail "Assistant reasoning field NOT applied"
 grep -q 'headlineContent = { Text("Sub Agent") }' "$basic_page" \
   || fail "Sub Agent card NOT applied"
+grep -q 'headlineContent = { Text("Auto-approve dispatches") }' "$basic_page" \
+  || fail "auto-approve toggle NOT applied"
 grep -q 'headlineContent = { Text("Worker thinking") }' "$basic_page" \
   || fail "Worker thinking control NOT applied"
 grep -q '"full" -> "Full"' "$basic_page" \
