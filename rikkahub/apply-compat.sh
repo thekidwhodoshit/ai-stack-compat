@@ -29,6 +29,13 @@
 #    "no such table: missions" exactly as before. So: create MemoryEntity when it is
 #    missing, and let one absent table stop only its own index.
 #
+# 6. A composer with no line break. `TextInputRow` forced TextFieldLineLimits.SingleLine
+#    whenever the bar was collapsed, and the IME turns a single-line field's Enter into
+#    Done; the full-screen editor passed no lineLimits at all, and the state-based
+#    TextField defaults to SingleLine, so it could never take a newline either. With
+#    send-on-enter off, the field is now always multi-line and `onKeyboardAction` is
+#    already null, so Enter inserts a newline instead of being swallowed.
+#
 # Each edit is asserted. A substitution that silently stops matching would build an
 # unpatched APK that fails at run time - at OCR, at restore, or with a blank avatar -
 # which reads like an upstream bug rather than a patch that did not apply.
@@ -42,6 +49,7 @@ io="$root/ai/src/main/java/me/rerere/ai/provider/providers/openai/ResponseAPI.kt
 reconciler="$root/app/src/main/java/me/rerere/rikkahub/data/db/ImportedDatabaseReconciler.kt"
 migrator="$root/app/src/main/java/me/rerere/rikkahub/data/datastore/migration/SettingsJsonMigrator.kt"
 backup="$root/app/src/main/java/me/rerere/rikkahub/data/sync/BackupManager.kt"
+input="$root/app/src/main/java/me/rerere/rikkahub/ui/components/ai/ChatInput.kt"
 fragment="$here/patches/generate-text-over-stream.kt"
 
 fail() { echo "::error::$*"; exit 1; }
@@ -50,6 +58,7 @@ fail() { echo "::error::$*"; exit 1; }
 [ -f "$reconciler" ] || fail "missing $reconciler"
 [ -f "$migrator" ] || fail "missing $migrator"
 [ -f "$backup" ] || fail "missing $backup"
+[ -f "$input" ] || fail "missing $input"
 [ -f "$fragment" ] || fail "missing $fragment"
 
 python3 - "$io" "$fragment" <<'PY'
@@ -261,6 +270,43 @@ PY
 
 grep -q 'remapFileUris' "$backup" || fail "file URI remap NOT applied"
 grep -q 'file://" + filesDir' "$backup" || fail "file URI remap builds a literal, not a path"
+
+python3 - "$input" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+src = path.read_text()
+
+# A single-line field turns the IME's Enter into Done and swallows the newline. With
+# send-on-enter off `onKeyboardAction` is already null, so multi-line is all that is
+# missing; the pill still renders one line until the text wraps.
+old = "            lineLimits = if (singleLine) {"
+new = "            lineLimits = if (singleLine && settings.displaySetting.sendOnEnter) {"
+
+if src.count(old) != 1:
+    sys.exit("error: lineLimits branch not matched exactly once")
+src = src.replace(old, new, 1)
+
+# The full-screen editor passed no lineLimits at all, and the state-based TextField
+# defaults to TextFieldLineLimits.SingleLine - it could never take a newline.
+old_editor = """                        shape = RoundedCornerShape(32.dp),
+                        placeholder = {"""
+new_editor = """                        shape = RoundedCornerShape(32.dp),
+                        lineLimits = TextFieldLineLimits.MultiLine(),
+                        placeholder = {"""
+
+if src.count(old_editor) != 1:
+    sys.exit("error: full-screen editor TextField not matched exactly once")
+src = src.replace(old_editor, new_editor, 1)
+
+path.write_text(src)
+print("multilined", path)
+PY
+
+grep -q 'singleLine && settings.displaySetting.sendOnEnter' "$input" || fail "lineLimits still single-line with send-on-enter off"
+grep -q 'lineLimits = TextFieldLineLimits.MultiLine(),' "$input" || fail "full-screen editor NOT made multi-line"
+if grep -q 'lineLimits = if (singleLine) {' "$input"; then fail "old lineLimits branch still present"; fi
 
 echo "patches applied:"
 git -C "$root" --no-pager diff --stat
