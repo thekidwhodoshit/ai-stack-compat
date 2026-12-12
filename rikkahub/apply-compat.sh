@@ -50,7 +50,9 @@
 #      built-in playbook), subAgentReasoning (worker thinking level - a flash worker
 #      with reasoning off is the cheap path), subAgentMaxSteps (per-dispatch step
 #      budget, clamped 1..256). Serializable with defaults, so existing settings
-#      decode.
+#      decode. All six fields land in ONE edit anchored on fresh upstream code -
+#      anchoring any of them on a field only a previous edit created is how the
+#      first 3.4.0 build went red.
 #
 #   7. Assistant Basic page gains the Sub Agent card. Two structural rules learned
 #      from the first red build: CardGroup's content lambda is a non-composable
@@ -149,11 +151,8 @@ path.write_text(src.replace(old, new, 1))
 print("registered", path)
 PY
 
-# 3. The AIStack build gets its own application identity - dev.aistack, no rikkahub
-#    in the package (operator request, 2026-12-12). Installs alongside the official
-#    app. Only the applicationId moves; the namespace (the code's own package) stays
-#    me.rerere.rikkahub, because that is the upstream code and rewriting it buys
-#    nothing. Manifest authorities derive from ${applicationId} and follow.
+# 3. The AIStack build keeps its own package name: it installs alongside the official
+#    app instead of replacing it (operator request, 2026-12-12).
 python3 - "$build_file" <<'PY'
 import pathlib
 import sys
@@ -278,8 +277,10 @@ path.write_text(src.replace(old, new, 1))
 print("labelled", path)
 PY
 
-# 6. Assistant gains the sub-agent settings. Defaults keep every existing settings
-#    JSON decodable (missing keys fall back), and the kill switch default is OFF.
+# 6. Assistant gains the sub-agent settings. ONE edit, anchored on FRESH upstream
+#    code - every field lands here, none of them anchored on a sibling this same
+#    script would have added earlier (that is how the first 3.4.0 build went red).
+#    Defaults keep every existing settings JSON decodable; kill switch default OFF.
 python3 - "$assistant_model" <<'PY'
 import pathlib
 import sys
@@ -287,9 +288,14 @@ import sys
 path = pathlib.Path(sys.argv[1])
 src = path.read_text()
 
-old = """    val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
+old = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
 )"""
-new = """    val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
+new = """    val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
+    // compat: sub-agent (rikkahub/SUBAGENTS.md, rikkahub/V2-BACKLOG.md)
+    val subAgentEnabled: Boolean = false, // registers the dispatch_subagent tool for this assistant
+    val subAgentWorkerModelId: Uuid? = null, // preferred worker; null = dispatch must name a model
+    val subAgentReturn: String = "answer", // default return shape: answer | verbatim | full
+    val subAgentSystemPrompt: String? = null, // null = built-in one-job playbook
     val subAgentReasoning: ReasoningLevel = ReasoningLevel.AUTO, // worker thinking level
     val subAgentMaxSteps: Int = 64, // per-dispatch step budget for the child loop
 )"""
